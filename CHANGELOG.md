@@ -1,0 +1,41 @@
+# Changelog
+
+Cambios del TP desde la primera entrega. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
+
+## [Sin publicar]: entrega final
+
+### Agregado
+
+- **Champion/challenger.** Cada entrenamiento se registra como `challenger` y pasa a `champion` solo
+  si mejora el F1 macro del champion vigente, medido sobre el mismo test. Lo usan el DAG
+  `train_burnout`, la notebook de Optuna y `python -m burnout.train`
+  (`burnout.train.promote_if_better`).
+- **API REST con FastAPI** (`src/burnout/api.py`): `POST /predict`, `POST /predict/batch`, `GET /health`
+  y `POST /model/reload`. Valida rangos y categorías con pydantic y recarga el champion cuando cambia.
+- **Lote diario por fecha.** `batch_predict_burnout` predice `batch/incoming/AAAA-MM-DD.csv` del
+  sistema de origen o, si no existe, un lote simulado con semilla por fecha. Guarda todo en
+  `batch/AAAA-MM-DD/` y una copia en `batch/latest/`.
+- Diagrama de arquitectura en el README.
+- Tests: champion/challenger con MLflow en SQLite, lote diario con S3 falso y API con `TestClient`.
+
+### Cambiado
+
+- `log_and_register` ya no mueve el alias `champion`: registra con alias `challenger`.
+- `train_burnout` tiene una tarea más (`champion_vs_challenger`) y avisa en el log si usa los
+  hiperparámetros de AMq1 porque nunca se corrió la búsqueda de Optuna.
+- El contenedor `fastapi` sirve la API del paquete con las mismas versiones de librerías que Airflow.
+- README más corto: menos espacio a métricas y a la reproducibilidad de XGBoost, más al flujo.
+
+### Quitado
+
+- `clases/` y `docs/guia_materia.md`: eran material de estudio del equipo, no parte del TP.
+
+### Corregido
+
+- `batch_predict_burnout` reutilizaba `batch/input.csv` y predecía todos los días el mismo lote.
+- Ningún entrenamiento (DAG o notebook) reemplaza al champion sin compararlo.
+
+## [0.1.0]: primera entrega (clase 5)
+
+ETL, búsqueda de hiperparámetros en MLflow, entrenamiento encadenado por *Assets*, predicción por
+lotes, CI y ambiente productivo en Docker. Ver [docs/entrega_1.md](docs/entrega_1.md).

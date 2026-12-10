@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Notebooks, clases interactivas y herramientas de desarrollo
+# Notebooks y herramientas de desarrollo
 dev = [
     "jupyter>=1.1",
     "ipykernel>=6.29",
@@ -52,5 +52,5 @@ select = ["E", "F", "I", "N", "UP", "B"]
 ignore = ["N803", "N806"]
 
 [tool.ruff.lint.per-file-ignores]
-# Notebooks didácticos: imports por sección, líneas de texto largas y celdas de ejercicio a completar
+# Notebooks: imports por sección y líneas de texto largas
 "*.ipynb" = ["E402", "E501", "F401", "F841", "I001"]

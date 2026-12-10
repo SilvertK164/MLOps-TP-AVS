@@ -9,11 +9,10 @@ __pycache__/
 # Jupyter
 .ipynb_checkpoints/
 
-# MLflow local (clases y notebooks sin Docker)
+# MLflow local (notebooks sin Docker)
 mlruns/
 mlartifacts/
 mlflow.db
-clases/_salidas/
 notebooks/_salidas/
 
 # Airflow: se versionan solo las carpetas (con .gitkeep)
