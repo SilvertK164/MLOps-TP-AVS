@@ -26,8 +26,10 @@ Nivel: **en contenedores**. Los cambios desde la primera entrega están en el [C
 | 4 | README, diagrama, CHANGELOG, limpieza del repo | Silvert | ✅ [#4](https://github.com/SilvertK164/MLOps-TP-AVS/pull/4) | `README.md`, `CHANGELOG.md` |
 | 5 | Predicciones del lote en Valkey y `GET /batch/{student_id}` | Alexis | ⏳ [#6](https://github.com/SilvertK164/MLOps-TP-AVS/issues/6) | `src/burnout/cache.py`, `api.py` |
 | 6 | CI: validar `docker compose` y construir la imagen de la API | Alexis | ⏳ [#7](https://github.com/SilvertK164/MLOps-TP-AVS/issues/7) | `.github/workflows/ci.yml` |
-| 7 | Verificación end-to-end en Docker y capturas | Alexis | ⏳ [#8](https://github.com/SilvertK164/MLOps-TP-AVS/issues/8) | `docs/` |
+| 7 | Verificación end-to-end en Docker y capturas | Silvert | ⏳ [#8](https://github.com/SilvertK164/MLOps-TP-AVS/issues/8) | `docs/` |
 | 8 | Monitoreo de drift del lote diario en MLflow | Victoria | ⏳ [#5](https://github.com/SilvertK164/MLOps-TP-AVS/issues/5) | `src/burnout/monitoring.py`, `batch_predict_burnout` |
+| 9 | Reentrenamiento automático cuando hay drift (Asset) | Victoria | ⏳ [#9](https://github.com/SilvertK164/MLOps-TP-AVS/issues/9) | `monitoring.py`, `train_burnout` |
+| 10 | API key opcional y métricas de uso (`GET /stats`) | Victoria | ⏳ [#10](https://github.com/SilvertK164/MLOps-TP-AVS/issues/10) | `src/burnout/api.py` |
 
 ## Verificación
 
