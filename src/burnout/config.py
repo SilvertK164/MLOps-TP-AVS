@@ -87,6 +87,9 @@ XGB_N_JOBS = 4
 EXPERIMENT_NAME = "Burnout Risk"
 REGISTERED_MODEL = "burnout_model_prod"
 CHAMPION_ALIAS = "champion"
+# Cada entrenamiento nuevo se registra como challenger y solo pasa a champion si mejora el F1
+# macro del champion vigente, medido sobre el mismo test (ver burnout.train.promote_if_better).
+CHALLENGER_ALIAS = "challenger"
 # MLflow 3 serializa los modelos de scikit-learn con skops, que solo carga tipos declarados
 # como confiables: XGBoost no está en su lista por defecto.
 SKOPS_TRUSTED_TYPES = ["xgboost.core.Booster", "xgboost.sklearn.XGBClassifier"]

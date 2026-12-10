@@ -62,10 +62,10 @@ def test_predict_batch(trained):
 
 
 def test_log_and_register_en_mlflow_local(trained, tmp_path, monkeypatch):
-    """El modelo se registra y se vuelve a cargar por alias (atrapa problemas de serialización)."""
+    """Se registra como challenger y se vuelve a cargar por alias (atrapa problemas de serialización)."""
     import mlflow
 
-    from burnout.config import CHAMPION_ALIAS, REGISTERED_MODEL
+    from burnout.config import CHALLENGER_ALIAS, REGISTERED_MODEL
     from burnout.train import log_and_register
 
     pipeline, metrics, X_test = trained
@@ -74,6 +74,6 @@ def test_log_and_register_en_mlflow_local(trained, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # MLflow guarda los artefactos en ./mlruns del directorio actual
     mlflow.set_experiment("test")
     version = log_and_register(pipeline, metrics, BEST_PARAMS_AMQ1, X_test, uri)
-    loaded = mlflow.sklearn.load_model(f"models:/{REGISTERED_MODEL}@{CHAMPION_ALIAS}")
+    loaded = mlflow.sklearn.load_model(f"models:/{REGISTERED_MODEL}@{CHALLENGER_ALIAS}")
     assert version == "1"
     assert (loaded.predict(X_test) == pipeline.predict(X_test)).all()

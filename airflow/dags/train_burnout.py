@@ -1,4 +1,4 @@
-"""DAG de entrenamiento: entrena el modelo final y lo registra como champion en MLflow."""
+"""DAG de entrenamiento: entrena un challenger y lo promueve a champion solo si mejora."""
 
 from datetime import timedelta
 
@@ -8,13 +8,18 @@ from airflow.sdk import Asset, dag, task
 TRAIN_DATA = Asset("s3://data/burnout/final")
 
 DOC_MD = """
-### Entrenamiento del modelo de burnout
+### Reentrenamiento champion/challenger
 
-1. Busca en MLflow la mejor prueba de la búsqueda de hiperparámetros (runs con
-   `tags.stage = 'optuna'`, ver `notebooks/experimento_mlflow_optuna.ipynb`). Si todavía no se
-   corrió esa búsqueda, usa los hiperparámetros que encontramos en AMq1.
-2. Entrena el pipeline (preprocesador + XGBoost) con `s3://data/burnout/final/train/`.
-3. Lo evalúa en test (F1 macro) y lo registra como `burnout_model_prod` con alias `champion`.
+1. **Hiperparámetros.** Busca en MLflow la mejor prueba de la búsqueda de Optuna (runs con
+   `tags.stage = 'optuna'`). Esa búsqueda **no la hace este DAG**: vive en
+   `notebooks/experimento_mlflow_optuna.ipynb` y hay que correrla a mano. Si nunca se corrió,
+   el DAG usa los hiperparámetros que encontramos en AMq1 (`BEST_PARAMS_AMQ1`) y lo deja
+   indicado en el log.
+2. **Challenger.** Entrena el pipeline (preprocesador + XGBoost) con `s3://data/burnout/final/train/`
+   y lo registra como nueva versión de `burnout_model_prod` con alias `challenger`.
+3. **Duelo.** Evalúa champion y challenger sobre el mismo `final/test`. El challenger pasa a
+   `champion` solo si tiene mejor F1 macro; si no, queda registrado sin alias y con el tag
+   `decision = rejected`. Si todavía no hay champion, se promueve directo.
 
 Se dispara solo cada vez que `etl_burnout` actualiza el *Asset* `s3://data/burnout/final`
 (también se puede disparar a mano).
@@ -30,7 +35,7 @@ default_args = {
 
 @dag(
     dag_id="train_burnout",
-    description="Entrena XGBoost con los mejores hiperparámetros y lo registra como champion",
+    description="Entrena un challenger y lo promueve a champion solo si mejora el F1 macro",
     doc_md=DOC_MD,
     schedule=[TRAIN_DATA],
     catchup=False,
@@ -48,6 +53,7 @@ def train_burnout():
 
         experiment = mlflow.get_experiment_by_name(EXPERIMENT_NAME)
         if experiment is None:
+            print("No hay experimento en MLflow: uso los hiperparámetros de AMq1")
             return {"params": BEST_PARAMS_AMQ1, "source": "amq1"}
         runs = mlflow.search_runs(
             [experiment.experiment_id],
@@ -56,6 +62,7 @@ def train_burnout():
             max_results=1,
         )
         if runs.empty:
+            print("No se corrió la búsqueda de Optuna (notebook): uso los hiperparámetros de AMq1")
             return {"params": BEST_PARAMS_AMQ1, "source": "amq1"}
         # MLflow guarda los parámetros como texto: se recuperan con el tipo de AMq1.
         best = runs.iloc[0]
@@ -63,8 +70,8 @@ def train_burnout():
         return {"params": params, "source": f"run {best['run_id']}"}
 
     @task
-    def train_and_register(choice: dict) -> str:
-        """Entrena, evalúa en test y registra la nueva versión como champion."""
+    def train_challenger(choice: dict) -> str:
+        """Entrena, evalúa en test y registra la nueva versión con alias ``challenger``."""
         import os
 
         from burnout import storage
@@ -87,7 +94,22 @@ def train_burnout():
             run_name="train_dag",
         )
 
-    train_and_register(best_params())
+    @task
+    def champion_vs_challenger(challenger_version: str) -> dict:
+        """Compara los dos modelos sobre el mismo test y mueve ``champion`` solo si mejora."""
+        import os
+
+        from burnout import storage
+        from burnout.config import S3_KEYS
+        from burnout.train import describe, promote_if_better
+
+        X_test = storage.read_csv(S3_KEYS["X_test"])
+        y_test = storage.read_csv(S3_KEYS["y_test"]).squeeze("columns")
+        result = promote_if_better(X_test, y_test, tracking_uri=os.environ["MLFLOW_TRACKING_URI"])
+        print(describe(result))
+        return result
+
+    champion_vs_challenger(train_challenger(best_params()))
 
 
 train_burnout()
