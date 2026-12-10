@@ -1,37 +1,9 @@
 """Tests del ETL con un S3 falso en una carpeta temporal (sin MinIO ni Airflow)."""
 
-import io
-
 import pytest
-from botocore.exceptions import ClientError
 
 from burnout import etl, storage
 from burnout.config import FEATURE_COLUMNS, S3_KEYS
-
-
-class FakeS3:
-    """Implementa get_object/put_object de boto3 sobre una carpeta local."""
-
-    def __init__(self, root):
-        self.root = root
-
-    def put_object(self, Bucket, Key, Body):
-        path = self.root / Bucket / Key
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(Body)
-
-    def get_object(self, Bucket, Key):
-        path = self.root / Bucket / Key
-        if not path.exists():
-            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
-        return {"Body": io.BytesIO(path.read_bytes())}
-
-
-@pytest.fixture
-def fake_s3(tmp_path, monkeypatch):
-    s3 = FakeS3(tmp_path)
-    monkeypatch.setattr(storage, "_client", lambda: s3)
-    return s3
 
 
 def test_etl_completo(fake_s3):
