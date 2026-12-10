@@ -7,6 +7,8 @@ Sirve el modelo ``burnout_model_prod@champion`` de MLflow:
 - ``POST /predict``: riesgo de burnout de un estudiante.
 - ``POST /predict/batch``: lo mismo para varios estudiantes (hasta 1000).
 - ``POST /model/reload``: vuelve a leer el champion de MLflow.
+- ``GET /batch/{student_id}``: la predicción que el DAG ``batch_predict_burnout`` ya calculó
+  para ese estudiante, leída de Valkey (sin correr el modelo).
 
 Cada pedido de predicción revisa, como mucho una vez cada ``MODEL_REFRESH_SECONDS`` (60 s por
 defecto), si el alias ``champion`` cambió de versión. Si cambió, por ejemplo porque
@@ -27,7 +29,10 @@ from typing import Any, Literal
 import pandas as pd
 from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
+from redis.exceptions import ConnectionError as ValkeyConnectionError
+from redis.exceptions import TimeoutError as ValkeyTimeoutError
 
+from burnout import cache
 from burnout.config import CHAMPION_ALIAS, LABELS, NOMINAL, ORDINAL, REGISTERED_MODEL
 from burnout.data import select_features
 
@@ -100,6 +105,28 @@ class BatchPrediction(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     predictions: list[Prediction]
+
+
+class BatchLookup(BaseModel):
+    """Predicción precalculada por el lote diario para un estudiante."""
+
+    student_id: int
+    ds: str = Field(description="Fecha del lote que hizo la predicción (AAAA-MM-DD)")
+    burnout_risk: Literal[tuple(LABELS)] = Field(description="Clase con mayor probabilidad")
+    probabilities: dict[str, float] = Field(description="Probabilidad de cada clase")
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "student_id": 145181,
+                    "ds": "2026-12-10",
+                    "burnout_risk": "High",
+                    "probabilities": {"Low": 0.0169, "Medium": 0.2241, "High": 0.7589},
+                }
+            ]
+        },
+    )
 
 
 class Health(BaseModel):
@@ -191,9 +218,17 @@ class ModelService:
 # --- Aplicación --------------------------------------------------------------
 
 
-def create_app(service: ModelService | None = None) -> FastAPI:
-    """Arma la aplicación. Los tests le pasan un ``ModelService`` con un modelo falso."""
+def create_app(service: ModelService | None = None, cache_client=None) -> FastAPI:
+    """Arma la aplicación.
+
+    :param service: el modelo a servir. Los tests pasan un ``ModelService`` con un modelo falso.
+    :param cache_client: cliente de Valkey con las predicciones del lote. Por defecto
+        ``cache.get_client()``; los tests pasan uno falso.
+    """
     service = service or ModelService(refresh_seconds=float(os.getenv("MODEL_REFRESH_SECONDS", "60")))
+    # No se conecta acá: redis abre la conexión en el primer pedido, así la API arranca aunque
+    # Valkey esté caído.
+    cache_client = cache_client or cache.get_client()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -253,6 +288,28 @@ def create_app(service: ModelService | None = None) -> FastAPI:
     def reload() -> Health:
         service.refresh(force=True)
         return health()
+
+    @app.get(
+        "/batch/{student_id}",
+        response_model=BatchLookup,
+        summary="Predicción del lote diario para un estudiante",
+        responses={
+            404: {"description": "El estudiante no está en los lotes de los últimos días"},
+            503: {"description": "Valkey no responde"},
+        },
+    )
+    def batch_prediction(student_id: int) -> BatchLookup:
+        try:
+            pred = cache.get_prediction(cache_client, student_id)
+        except (ValkeyConnectionError, ValkeyTimeoutError) as e:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, f"No se pudo consultar Valkey ({type(e).__name__})"
+            ) from e
+        if pred is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"No hay una predicción del lote para el estudiante {student_id}"
+            )
+        return BatchLookup(student_id=student_id, **pred)
 
     return app
 
