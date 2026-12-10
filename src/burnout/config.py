@@ -109,6 +109,15 @@ S3_KEYS = {
 }
 
 
+# --- Valkey (predicciones precalculadas del lote) ----------------------------
+# Base 1: la 0 la usa Celery como broker de Airflow. En Docker llega por la variable VALKEY_URL.
+VALKEY_URL_DEFAULT = "redis://localhost:6379/1"
+# Una clave por estudiante, p. ej. burnout:pred:145181
+VALKEY_KEY = "burnout:pred:{student_id}"
+# Cuántos días vive la predicción de un estudiante si no vuelve a aparecer en un lote.
+PREDICTION_TTL_DAYS = 7
+
+
 def batch_keys(ds: str) -> dict[str, str]:
     """Rutas del lote diario del día ``ds`` (``AAAA-MM-DD``).
 

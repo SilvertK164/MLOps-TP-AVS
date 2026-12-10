@@ -24,7 +24,7 @@ Nivel: **en contenedores**. Los cambios desde la primera entrega están en el [C
 | 2 | API REST con FastAPI y sus tests | Silvert | ✅ [#3](https://github.com/SilvertK164/MLOps-TP-AVS/pull/3) | `src/burnout/api.py`, `tests/test_api.py` |
 | 3 | Lote diario por fecha | Silvert | ✅ [#2](https://github.com/SilvertK164/MLOps-TP-AVS/pull/2) | `src/burnout/batch.py`, `batch_predict_burnout` |
 | 4 | README, diagrama, CHANGELOG, limpieza del repo | Silvert | ✅ [#4](https://github.com/SilvertK164/MLOps-TP-AVS/pull/4) | `README.md`, `CHANGELOG.md` |
-| 5 | Predicciones del lote en Valkey y `GET /batch/{student_id}` | Alexis | ⏳ [#6](https://github.com/SilvertK164/MLOps-TP-AVS/issues/6) | `src/burnout/cache.py`, `api.py` |
+| 5 | Predicciones del lote en Valkey y `GET /batch/{student_id}` | Alexis | ✅ [#11](https://github.com/SilvertK164/MLOps-TP-AVS/pull/11) | `src/burnout/cache.py`, `batch_predict_burnout`, `api.py` |
 | 6 | CI: validar `docker compose` y construir la imagen de la API | Alexis | ⏳ [#7](https://github.com/SilvertK164/MLOps-TP-AVS/issues/7) | `.github/workflows/ci.yml` |
 | 7 | Verificación end-to-end en Docker y capturas | Silvert | ⏳ [#8](https://github.com/SilvertK164/MLOps-TP-AVS/issues/8) | `docs/` |
 | 8 | Monitoreo de drift del lote diario en MLflow | Victoria | ⏳ [#5](https://github.com/SilvertK164/MLOps-TP-AVS/issues/5) | `src/burnout/monitoring.py`, `batch_predict_burnout` |
@@ -34,7 +34,7 @@ Nivel: **en contenedores**. Los cambios desde la primera entrega están en el [C
 ## Verificación
 
 Local (Windows, Python 3.12): `ruff check .`, `ruff format --check src airflow tests` y `pytest` pasan
-(champion/challenger con MLflow en SQLite, lotes con S3 falso y API con `TestClient`).
+(champion/challenger con MLflow en SQLite, lotes con S3 falso, API con `TestClient` y Valkey falso).
 
 ⏳ Pendiente: correr el flujo completo en Docker desde un clon limpio (ítem 7) y anotar acá los
 resultados.

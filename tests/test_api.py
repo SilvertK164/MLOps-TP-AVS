@@ -1,9 +1,11 @@
 """Tests de la API con TestClient y modelos falsos (sin MLflow ni Docker)."""
 
 import numpy as np
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from burnout import cache
 from burnout.api import EXAMPLE, ModelService, create_app
 
 
@@ -44,9 +46,9 @@ def registry():
 
 
 @pytest.fixture
-def client(registry):
+def client(registry, valkey):
     service = ModelService(registry.resolve, registry.load, refresh_seconds=0)
-    with TestClient(create_app(service)) as c:
+    with TestClient(create_app(service, cache_client=valkey)) as c:
         yield c
 
 
@@ -139,6 +141,63 @@ def test_consulta_el_alias_como_mucho_cada_refresh_seconds(registry):
         registry.champion = "2"
         assert c.post("/predict", json=EXAMPLE).json()["model_version"] == "1"
         assert c.post("/model/reload").json()["model_version"] == "2"
+
+
+# --- GET /batch/{student_id}: predicciones del lote en Valkey --------------------
+
+
+@pytest.fixture
+def lote(valkey):
+    """Lo que deja el DAG batch_predict_burnout en Valkey: un estudiante del lote del día."""
+    predictions = pd.DataFrame(
+        {
+            "Student_ID": [145181],
+            "proba_Low": [0.0169],
+            "proba_Medium": [0.2241],
+            "proba_High": [0.7589],
+            "Burnout_Risk_Pred": ["High"],
+        }
+    )
+    cache.save_predictions(valkey, predictions, ds="2026-12-10")
+
+
+def test_batch_devuelve_la_prediccion_del_lote(client, lote):
+    response = client.get("/batch/145181")
+    assert response.status_code == 200
+    assert response.json() == {
+        "student_id": 145181,
+        "ds": "2026-12-10",
+        "burnout_risk": "High",
+        "probabilities": {"Low": 0.0169, "Medium": 0.2241, "High": 0.7589},
+    }
+
+
+def test_batch_estudiante_que_no_esta_da_404(client, lote):
+    response = client.get("/batch/999999")
+    assert response.status_code == 404
+    assert "999999" in response.json()["detail"]
+
+
+def test_batch_id_invalido_da_422(client):
+    assert client.get("/batch/abc").status_code == 422
+
+
+def test_batch_valkey_caido_da_503(client, lote, valkey):
+    valkey.down = True
+    response = client.get("/batch/145181")
+    assert response.status_code == 503
+    assert "Valkey" in response.json()["detail"]
+    # El resto de la API sigue funcionando.
+    assert client.post("/predict", json=EXAMPLE).status_code == 200
+
+
+def test_batch_no_necesita_el_modelo(registry, valkey, lote):
+    """Sin champion en MLflow, /predict da 503 pero /batch sigue respondiendo desde Valkey."""
+    registry.down = True
+    service = ModelService(registry.resolve, registry.load, refresh_seconds=0)
+    with TestClient(create_app(service, cache_client=valkey)) as c:
+        assert c.post("/predict", json=EXAMPLE).status_code == 503
+        assert c.get("/batch/145181").status_code == 200
 
 
 def test_integracion_con_mlflow_real(tmp_path, monkeypatch):

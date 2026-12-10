@@ -15,8 +15,13 @@ Cambios del TP desde la primera entrega. El formato sigue [Keep a Changelog](htt
 - **Lote diario por fecha.** `batch_predict_burnout` predice `batch/incoming/AAAA-MM-DD.csv` del
   sistema de origen o, si no existe, un lote simulado con semilla por fecha. Guarda todo en
   `batch/AAAA-MM-DD/` y una copia en `batch/latest/`.
+- **Predicciones del lote en Valkey** (`src/burnout/cache.py`). `batch_predict_burnout` tiene una
+  tarea más (`cache_predictions`) que guarda la predicción de cada estudiante en Valkey (base 1,
+  vence a los 7 días). La API la devuelve en `GET /batch/{student_id}`: 404 si no está y 503 si
+  Valkey no responde.
 - Diagrama de arquitectura en el README.
-- Tests: champion/challenger con MLflow en SQLite, lote diario con S3 falso y API con `TestClient`.
+- Tests: champion/challenger con MLflow en SQLite, lote diario con S3 falso, API con `TestClient` y
+  predicciones del lote con un Valkey falso en memoria.
 
 ### Cambiado
 
