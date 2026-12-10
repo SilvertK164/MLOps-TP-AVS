@@ -1,8 +1,7 @@
-from fastapi import FastAPI
+"""Punto de entrada del contenedor ``fastapi``.
 
-app = FastAPI()
+La API vive en el paquete del TP (``src/burnout/api.py``), que docker-compose monta en
+``/app/src``: así la prueban los tests y la usa el contenedor sin duplicar código.
+"""
 
-
-@app.get("/")
-def read_root():
-    return {"message": "Welcome to the Model Service"}
+from burnout.api import app  # noqa: F401

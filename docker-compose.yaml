@@ -20,7 +20,8 @@
 #
 # Adaptado por el grupo AVS (MLOps-TP-AVS) a partir de
 # https://github.com/facundolucianna/amq2-service-ml: monta el paquete src/burnout
-# y data/ en los contenedores de Airflow y define MLFLOW_TRACKING_URI.
+# y data/ en los contenedores de Airflow, define MLFLOW_TRACKING_URI y sirve la API de
+# src/burnout/api.py en el contenedor fastapi.
 
 # WARNING: This configuration is for local development. Do not use it in a production deployment.
 x-airflow-common: &airflow-common
@@ -217,6 +218,13 @@ services:
       - AWS_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:-minio123}
       - MLFLOW_S3_ENDPOINT_URL=http://s3:9000
       - AWS_ENDPOINT_URL_S3=http://s3:9000
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      # Cada cuántos segundos la API revisa si cambió el champion en MLflow.
+      - MODEL_REFRESH_SECONDS=60
+      # La API está en nuestro paquete (src/burnout/api.py).
+      - PYTHONPATH=/app/src
+    volumes:
+      - ./src:/app/src:ro
     command: >
       uvicorn app:app 
       --host 0.0.0.0

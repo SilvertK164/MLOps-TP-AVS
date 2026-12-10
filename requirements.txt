@@ -1,6 +1,8 @@
 # Versiones exactas con las que se ejecutaron los notebooks (Python 3.12, Windows 11).
 # Las versiones mínimas están en pyproject.toml. Instalar con: pip install -r requirements.txt
 boto3==1.44.0
+fastapi==0.162.4
+httpx==0.28.1
 ipykernel==7.4.0
 ipywidgets==8.1.9
 jupyter==1.1.1
@@ -16,6 +18,7 @@ requests==2.34.2
 ruff==0.17.4
 scikit-learn==1.9.1
 seaborn==0.13.2
+uvicorn==0.54.0
 xgboost==3.4.1
 # El paquete del TP (src/burnout) en modo editable
 -e .

@@ -1,2 +1,9 @@
-fastapi>=0.116
-uvicorn>=0.27
+# Mismas versiones que el entorno local (requirements.txt) y que Airflow: la API carga el
+# modelo que registra train_burnout, así que scikit-learn, xgboost y mlflow tienen que coincidir.
+fastapi==0.162.4
+uvicorn==0.54.0
+mlflow==3.18.0
+boto3==1.44.0
+pandas==3.1.1
+scikit-learn==1.9.1
+xgboost==3.4.1
