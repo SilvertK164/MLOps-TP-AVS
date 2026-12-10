@@ -45,7 +45,8 @@ flowchart LR
     end
 
     nb["Notebook de Optuna<br/>(se corre a mano)"]
-    api["FastAPI<br/>POST /predict"]
+    valkey[("Valkey<br/>una clave por estudiante")]
+    api["FastAPI<br/>POST /predict<br/>GET /batch/{id}"]
     user(["Cliente"])
 
     csv --> etl --> rawS3
@@ -56,6 +57,8 @@ flowchart LR
     train -- "promueve solo si mejora" --> reg
     reg --> batch
     batch --> lote
+    batch -- "predicciones del día" --> valkey
+    valkey --> api
     reg --> api
     user <--> api
 ```
@@ -66,7 +69,7 @@ flowchart LR
 | **MLflow** 3 | Registra experimentos, datasets y modelos. El alias `champion` marca el modelo en producción |
 | **MinIO** | Data Lake compatible con S3: datos crudos, split, lotes diarios y artefactos de MLflow |
 | **PostgreSQL** | Base de metadatos de Airflow y de MLflow |
-| **Valkey** | Broker de Celery para Airflow |
+| **Valkey** | Broker de Celery para Airflow (base 0) y predicciones del lote diario para la API (base 1) |
 | **FastAPI** | API REST de inferencia en línea con el champion |
 
 ## El modelo
@@ -95,6 +98,8 @@ flowchart LR
    estudiantes del día en `s3://data/burnout/batch/incoming/AAAA-MM-DD.csv`. Si no hay archivo para
    esa fecha, el DAG simula el lote con una muestra del dataset y una semilla que depende de la fecha.
    Las predicciones quedan en `batch/AAAA-MM-DD/predictions.csv` y una copia en `batch/latest/`.
+   Además se copian a Valkey (una clave por estudiante, vencen a los 7 días) para que la API las
+   devuelva en `GET /batch/{student_id}` sin correr el modelo.
 5. **Inferencia en línea** (FastAPI). `POST /predict` valida las 12 features y responde con la clase
    y las probabilidades del champion. Si `train_burnout` promueve un modelo nuevo, la API lo carga
    sola en menos de un minuto, sin reiniciarse.
@@ -174,6 +179,15 @@ qué modelo sea el champion):
 | `POST /predict` | Riesgo de un estudiante. Responde 422 si falta una feature, sobra un campo, una categoría no existe o un valor está fuera de rango |
 | `POST /predict/batch` | Lo mismo para hasta 1000 estudiantes |
 | `POST /model/reload` | Vuelve a leer el champion de MLflow sin esperar el minuto |
+| `GET /batch/{student_id}` | Predicción que ya calculó el lote diario, leída de Valkey. 404 si el estudiante no está en los lotes de los últimos 7 días, 503 si Valkey no responde |
+
+Después de que corrió `batch_predict_burnout`, con un `Student_ID` del lote del día:
+
+```bash
+curl http://localhost:8800/batch/127150
+# {"student_id": 127150, "ds": "2026-12-10", "burnout_risk": "Low",
+#  "probabilities": {"Low": 0.6618, "Medium": 0.3014, "High": 0.0368}}
+```
 
 Los mismos pasos desde la terminal:
 
