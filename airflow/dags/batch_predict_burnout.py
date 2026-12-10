@@ -20,6 +20,8 @@ reproduce el mismo lote.
 1. `build_batch`: arma y valida el lote y lo guarda en `batch/AAAA-MM-DD/input.csv`.
 2. `predict`: carga `models:/burnout_model_prod@champion` y guarda clase y probabilidades en
    `batch/AAAA-MM-DD/predictions.csv` (y una copia en `batch/latest/predictions.csv`).
+3. `cache_predictions`: copia esas predicciones a Valkey (una clave por estudiante, vencen a
+   los 7 días) para que la API las devuelva en `GET /batch/{student_id}` sin leer MinIO.
 
 Requiere haber corrido antes `etl_burnout` y `train_burnout`.
 """
@@ -76,7 +78,20 @@ def batch_predict_burnout():
         print(f"{info['rows']} estudiantes:\n{out['Burnout_Risk_Pred'].value_counts()}")
         return save_predictions(out, info["ds"])
 
-    predict(build_batch())
+    @task
+    def cache_predictions(info: dict) -> int:
+        """Copia las predicciones del día a Valkey para servirlas desde la API."""
+        from burnout import cache, storage
+        from burnout.config import batch_keys
+
+        predictions = storage.read_csv(batch_keys(info["ds"])["predictions"])
+        saved = cache.save_predictions(cache.get_client(), predictions, info["ds"])
+        print(f"{saved} predicciones guardadas en Valkey")
+        return saved
+
+    info = build_batch()
+    # Se guardan en Valkey recién cuando las predicciones ya están en MinIO.
+    predict(info) >> cache_predictions(info)
 
 
 batch_predict_burnout()
