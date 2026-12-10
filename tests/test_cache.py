@@ -1,57 +1,10 @@
-"""Tests de burnout.cache con un Valkey falso en memoria (sin Docker)."""
+"""Tests de burnout.cache con el Valkey falso de conftest.py (sin Docker)."""
 
 import pandas as pd
 import pytest
 
 from burnout import cache
 from burnout.config import PREDICTION_TTL_DAYS
-
-
-class FakePipeline:
-    """Junta los ``set`` y los aplica todos juntos en ``execute``, como el pipeline de redis."""
-
-    def __init__(self, valkey):
-        self.valkey = valkey
-        self.pending = []
-
-    def set(self, key, value, ex=None):
-        self.pending.append((key, value, ex))
-
-    def execute(self):
-        self.valkey.executes += 1
-        for key, value, ex in self.pending:
-            self.valkey.set(key, value, ex=ex)
-        self.pending = []
-
-
-class FakeValkey:
-    """Implementa get/set/ttl/pipeline de redis.Redis sobre un dict."""
-
-    def __init__(self):
-        self.data = {}
-        self.ttls = {}
-        self.executes = 0
-
-    def set(self, key, value, ex=None):
-        self.data[key] = value
-        self.ttls[key] = ex
-
-    def get(self, key):
-        return self.data.get(key)
-
-    def ttl(self, key):
-        # Como redis: -2 si la clave no existe, -1 si no vence.
-        if key not in self.data:
-            return -2
-        return self.ttls[key] if self.ttls[key] is not None else -1
-
-    def pipeline(self):
-        return FakePipeline(self)
-
-
-@pytest.fixture
-def valkey():
-    return FakeValkey()
 
 
 @pytest.fixture
