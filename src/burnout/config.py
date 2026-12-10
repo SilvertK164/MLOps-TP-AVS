@@ -101,6 +101,21 @@ S3_KEYS = {
     "X_test": f"{S3_PREFIX}/final/test/X_test.csv",
     "y_test": f"{S3_PREFIX}/final/test/y_test.csv",
     "data_info": f"{S3_PREFIX}/data_info/data.json",
-    "batch_input": f"{S3_PREFIX}/batch/input.csv",
-    "batch_output": f"{S3_PREFIX}/batch/predictions.csv",
+    # Copia de las predicciones del último lote, para quien no sabe qué fecha pedir.
+    "batch_latest": f"{S3_PREFIX}/batch/latest/predictions.csv",
 }
+
+
+def batch_keys(ds: str) -> dict[str, str]:
+    """Rutas del lote diario del día ``ds`` (``AAAA-MM-DD``).
+
+    - ``incoming``: lo deja el sistema de origen (p. ej. la encuesta de la facultad) con los
+      estudiantes del día. Si no está, el DAG simula el lote (ver ``burnout.batch``).
+    - ``input``: el lote que efectivamente se predijo (real o simulado).
+    - ``predictions``: clase y probabilidades por estudiante.
+    """
+    return {
+        "incoming": f"{S3_PREFIX}/batch/incoming/{ds}.csv",
+        "input": f"{S3_PREFIX}/batch/{ds}/input.csv",
+        "predictions": f"{S3_PREFIX}/batch/{ds}/predictions.csv",
+    }
