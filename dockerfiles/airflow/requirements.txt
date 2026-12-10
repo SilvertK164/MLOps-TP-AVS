@@ -4,3 +4,5 @@ mlflow==3.18.0
 boto3==1.44.0
 scikit-learn==1.9.1
 xgboost==3.4.1
+# redis (cliente de Valkey) no se agrega: la imagen apache/airflow:3.0.2 ya trae redis==5.2.1
+# porque lo usa Celery, y fijarlo acá podría chocar con las constraints de Airflow.

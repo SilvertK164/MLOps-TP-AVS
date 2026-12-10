@@ -54,6 +54,8 @@ x-airflow-common: &airflow-common
     AWS_ENDPOINT_URL_S3: http://s3:9000
     MLFLOW_S3_ENDPOINT_URL: http://s3:9000
     MLFLOW_TRACKING_URI: http://mlflow:5000
+    # Predicciones del lote diario: base 1 de Valkey (la 0 es el broker de Celery).
+    VALKEY_URL: redis://redis:6379/1
     # Nuestro paquete (src/burnout) queda importable en todas las tareas.
     PYTHONPATH: /opt/airflow/src
   volumes:
@@ -208,6 +210,8 @@ services:
         condition: service_healthy
       airflow-apiserver:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "${FASTAPI_PORT:-8800}:8800"
     networks:
@@ -221,6 +225,8 @@ services:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
       # Cada cuántos segundos la API revisa si cambió el champion en MLflow.
       - MODEL_REFRESH_SECONDS=60
+      # Predicciones precalculadas del lote diario (GET /batch/{student_id}): base 1 de Valkey.
+      - VALKEY_URL=redis://redis:6379/1
       # La API está en nuestro paquete (src/burnout/api.py).
       - PYTHONPATH=/app/src
     volumes:
