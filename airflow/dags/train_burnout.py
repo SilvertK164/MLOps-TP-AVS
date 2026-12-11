@@ -6,6 +6,7 @@ from airflow.sdk import Asset, dag, task
 
 # Lo publica etl_burnout al dejar el split en MinIO (mismo URI que en ese DAG).
 TRAIN_DATA = Asset("s3://data/burnout/final")
+DRIFT_ALERT = Asset("s3://data/burnout/monitoring/drift")
 
 DOC_MD = """
 ### Reentrenamiento champion/challenger
@@ -21,8 +22,12 @@ DOC_MD = """
    `champion` solo si tiene mejor F1 macro; si no, queda registrado sin alias y con el tag
    `decision = rejected`. Si todavía no hay champion, se promueve directo.
 
-Se dispara solo cada vez que `etl_burnout` actualiza el *Asset* `s3://data/burnout/final`
-(también se puede disparar a mano).
+   Se dispara cuando `etl_burnout` actualiza el *Asset* `s3://data/burnout/final` o cuando el
+   monitoreo publica `s3://data/burnout/monitoring/drift` por drift en un lote.
+
+   **Limitación del TP:** el reentrenamiento vuelve a usar el split existente en `final/`; no entrena
+   con el lote que disparó la alerta, porque todavía no tiene etiquetas. En un sistema real se
+   incorporarían datos nuevos ya etiquetados antes de reentrenar.
 """
 
 default_args = {
@@ -37,7 +42,7 @@ default_args = {
     dag_id="train_burnout",
     description="Entrena un challenger y lo promueve a champion solo si mejora el F1 macro",
     doc_md=DOC_MD,
-    schedule=[TRAIN_DATA],
+    schedule=TRAIN_DATA | DRIFT_ALERT,
     catchup=False,
     dagrun_timeout=timedelta(minutes=30),
     default_args=default_args,
