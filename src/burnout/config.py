@@ -128,3 +128,8 @@ def batch_keys(ds: str) -> dict[str, str]:
         "input": f"{S3_PREFIX}/batch/{ds}/input.csv",
         "predictions": f"{S3_PREFIX}/batch/{ds}/predictions.csv",
     }
+
+
+def monitoring_key(ds: str) -> str:
+    """Ruta del reporte de monitoreo del día ``ds`` (``AAAA-MM-DD``)."""
+    return f"{S3_PREFIX}/monitoring/{ds}.json"

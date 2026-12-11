@@ -2,8 +2,8 @@
 
 import pandas as pd
 
-from burnout.config import FEATURE_COLUMNS
-from burnout.monitoring import class_shares, drift_report, psi
+from burnout.config import FEATURE_COLUMNS, PSI_DRIFT
+from burnout.monitoring import class_shares, drift_report, psi, should_retrain
 
 
 def test_misma_distribucion_tiene_psi_cercano_a_cero():
@@ -35,3 +35,15 @@ def test_class_shares_suma_uno():
     predictions = pd.DataFrame({"Burnout_Risk_Pred": ["Low", "Low", "Medium", "High"]})
     shares = class_shares(predictions)
     assert shares == {"Low": 0.5, "Medium": 0.25, "High": 0.25}
+
+
+def test_should_retrain_es_falso_sin_drift():
+    assert not should_retrain({"Weekly_GenAI_Hours": PSI_DRIFT - 0.01})
+
+
+def test_should_retrain_es_verdadero_con_drift():
+    assert should_retrain({"Weekly_GenAI_Hours": PSI_DRIFT + 0.01})
+
+
+def test_should_retrain_no_reentrena_en_el_umbral():
+    assert not should_retrain({"Weekly_GenAI_Hours": PSI_DRIFT})

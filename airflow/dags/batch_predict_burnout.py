@@ -2,7 +2,9 @@
 
 from datetime import datetime, timedelta
 
-from airflow.sdk import Variable, dag, get_current_context, task
+from airflow.sdk import Asset, Variable, dag, get_current_context, task
+
+DRIFT_ALERT = Asset("s3://data/burnout/monitoring/drift")
 
 DOC_MD = """
 ### Predicción por lotes diaria del riesgo de burnout
@@ -22,6 +24,8 @@ reproduce el mismo lote.
    `batch/AAAA-MM-DD/predictions.csv` (y una copia en `batch/latest/predictions.csv`).
 3. `monitor`: compara las features del lote con `X_train`, registra los PSI y las proporciones
    de las clases predichas en el experimento `Burnout Monitoring` de MLflow.
+4. Si alguna feature supera PSI 0,25, `alert_drift` publica el Asset
+   `s3://data/burnout/monitoring/drift`, que también dispara `train_burnout`.
 
 Requiere haber corrido antes `etl_burnout` y `train_burnout`.
 """
@@ -84,8 +88,8 @@ def batch_predict_burnout():
         import mlflow
 
         from burnout import storage
-        from burnout.config import MONITORING_EXPERIMENT_NAME, PSI_DRIFT, S3_KEYS, batch_keys
-        from burnout.monitoring import class_shares, drift_report
+        from burnout.config import MONITORING_EXPERIMENT_NAME, PSI_DRIFT, S3_KEYS, batch_keys, monitoring_key
+        from burnout.monitoring import class_shares, drift_report, should_retrain
 
         ds = info["ds"]
         reference = storage.read_csv(S3_KEYS["X_train"])
@@ -94,6 +98,7 @@ def batch_predict_burnout():
 
         report = drift_report(reference, batch)
         shares = class_shares(predictions)
+        drift = should_retrain(report)
         drift_features = [feature for feature, value in report.items() if value > PSI_DRIFT]
 
         mlflow.set_experiment(MONITORING_EXPERIMENT_NAME)
@@ -108,18 +113,37 @@ def batch_predict_burnout():
                 }
             )
             mlflow.log_metrics(metrics)
-            mlflow.set_tag("drift", "true" if drift_features else "false")
+            mlflow.set_tag("drift", "true" if drift else "false")
             run_id = run.info.run_id
 
+        storage.write_json(
+            {"ds": ds, "psi": report, "class_shares": shares, "drift": drift},
+            monitoring_key(ds),
+        )
         if drift_features:
             print(f"Drift detectado en {ds}: {', '.join(drift_features)}")
         else:
             print(f"Sin drift por encima de PSI > {PSI_DRIFT} en {ds}")
-        return {"ds": ds, "drift": bool(drift_features), "run_id": run_id, "report": report}
+        return {"ds": ds, "drift": drift, "run_id": run_id, "report": report}
+
+    @task.short_circuit
+    def drift_detected(result: dict) -> bool:
+        """Continúa el DAG solo si alguna feature supera el umbral de PSI."""
+        from burnout.monitoring import should_retrain
+
+        return should_retrain(result["report"])
+
+    @task(outlets=[DRIFT_ALERT])
+    def alert_drift() -> None:
+        """Publica el Asset de alerta para disparar el DAG de entrenamiento."""
+        print("Asset de drift publicado: s3://data/burnout/monitoring/drift")
 
     info = build_batch()
     predictions_ready = predict(info)
-    predictions_ready >> monitor(info)
+    monitoring_result = monitor(info)
+    predictions_ready >> monitoring_result
+    drift_gate = drift_detected(monitoring_result)
+    drift_gate >> alert_drift()
 
 
 batch_predict_burnout()
