@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from burnout.config import BOOLEAN, FEATURE_COLUMNS, LABELS, NOMINAL, ORDINAL
+from burnout.config import BOOLEAN, FEATURE_COLUMNS, LABELS, NOMINAL, ORDINAL, PSI_DRIFT
 
 
 def _categorical_counts(expected: pd.Series, actual: pd.Series) -> tuple[np.ndarray, np.ndarray]:
@@ -77,3 +77,8 @@ def class_shares(predictions: pd.DataFrame) -> dict[str, float]:
         return {label: 0.0 for label in LABELS}
     counts = predictions["Burnout_Risk_Pred"].value_counts(normalize=True)
     return {label: float(counts.get(label, 0.0)) for label in LABELS}
+
+
+def should_retrain(report: dict[str, float], threshold: float = PSI_DRIFT) -> bool:
+    """Indica si alguna feature supera el umbral de PSI para activar un reentrenamiento."""
+    return any(value > threshold for value in report.values())
