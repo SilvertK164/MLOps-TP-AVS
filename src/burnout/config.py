@@ -50,6 +50,11 @@ EXPECTED_COLUMNS = {ID_COL, *NUMERIC, *BOOLEAN, *ORDINAL, *NOMINAL}
 
 LABELS = ORDINAL[TARGET_COL]
 
+# --- Monitoreo ---------------------------------------------------------------
+PSI_STABLE = 0.1
+PSI_MODERATE = 0.25
+PSI_DRIFT = PSI_MODERATE
+
 # Variables de resultado: se miden al final del semestre, a la vez que el burnout.
 # Usarlas como features sería fuga de información.
 OUTCOMES = ["Post_Semester_GPA", "Skill_Retention_Score", TARGET_COL]
@@ -85,6 +90,7 @@ XGB_N_JOBS = 4
 
 # --- MLflow ------------------------------------------------------------------
 EXPERIMENT_NAME = "Burnout Risk"
+MONITORING_EXPERIMENT_NAME = "Burnout Monitoring"
 REGISTERED_MODEL = "burnout_model_prod"
 CHAMPION_ALIAS = "champion"
 # Cada entrenamiento nuevo se registra como challenger y solo pasa a champion si mejora el F1

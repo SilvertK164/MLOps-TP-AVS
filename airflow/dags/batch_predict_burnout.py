@@ -20,6 +20,8 @@ reproduce el mismo lote.
 1. `build_batch`: arma y valida el lote y lo guarda en `batch/AAAA-MM-DD/input.csv`.
 2. `predict`: carga `models:/burnout_model_prod@champion` y guarda clase y probabilidades en
    `batch/AAAA-MM-DD/predictions.csv` (y una copia en `batch/latest/predictions.csv`).
+3. `monitor`: compara las features del lote con `X_train`, registra los PSI y las proporciones
+   de las clases predichas en el experimento `Burnout Monitoring` de MLflow.
 
 Requiere haber corrido antes `etl_burnout` y `train_burnout`.
 """
@@ -76,7 +78,48 @@ def batch_predict_burnout():
         print(f"{info['rows']} estudiantes:\n{out['Burnout_Risk_Pred'].value_counts()}")
         return save_predictions(out, info["ds"])
 
-    predict(build_batch())
+    @task
+    def monitor(info: dict) -> dict:
+        """Compara el lote con el entrenamiento y registra el drift en MLflow."""
+        import mlflow
+
+        from burnout import storage
+        from burnout.config import MONITORING_EXPERIMENT_NAME, PSI_DRIFT, S3_KEYS, batch_keys
+        from burnout.monitoring import class_shares, drift_report
+
+        ds = info["ds"]
+        reference = storage.read_csv(S3_KEYS["X_train"])
+        batch = storage.read_csv(batch_keys(ds)["input"])
+        predictions = storage.read_csv(batch_keys(ds)["predictions"])
+
+        report = drift_report(reference, batch)
+        shares = class_shares(predictions)
+        drift_features = [feature for feature, value in report.items() if value > PSI_DRIFT]
+
+        mlflow.set_experiment(MONITORING_EXPERIMENT_NAME)
+        with mlflow.start_run(run_name=f"batch_{ds}") as run:
+            metrics = {f"psi_{feature}": value for feature, value in report.items()}
+            metrics["psi_max"] = max(report.values(), default=0.0)
+            metrics.update(
+                {
+                    "share_low": shares["Low"],
+                    "share_medium": shares["Medium"],
+                    "share_high": shares["High"],
+                }
+            )
+            mlflow.log_metrics(metrics)
+            mlflow.set_tag("drift", "true" if drift_features else "false")
+            run_id = run.info.run_id
+
+        if drift_features:
+            print(f"Drift detectado en {ds}: {', '.join(drift_features)}")
+        else:
+            print(f"Sin drift por encima de PSI > {PSI_DRIFT} en {ds}")
+        return {"ds": ds, "drift": bool(drift_features), "run_id": run_id, "report": report}
+
+    info = build_batch()
+    predictions_ready = predict(info)
+    predictions_ready >> monitor(info)
 
 
 batch_predict_burnout()

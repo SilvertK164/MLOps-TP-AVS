@@ -15,6 +15,9 @@ Cambios del TP desde la primera entrega. El formato sigue [Keep a Changelog](htt
 - **Lote diario por fecha.** `batch_predict_burnout` predice `batch/incoming/AAAA-MM-DD.csv` del
   sistema de origen o, si no existe, un lote simulado con semilla por fecha. Guarda todo en
   `batch/AAAA-MM-DD/` y una copia en `batch/latest/`.
+- **Monitoreo de drift.** `batch_predict_burnout` calcula el PSI de cada feature contra `X_train`
+  y registra las métricas y proporciones de clases predichas en el experimento MLflow
+  `Burnout Monitoring`.
 - Diagrama de arquitectura en el README.
 - Tests: champion/challenger con MLflow en SQLite, lote diario con S3 falso y API con `TestClient`.
 
