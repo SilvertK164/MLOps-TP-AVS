@@ -95,9 +95,27 @@ flowchart LR
    estudiantes del día en `s3://data/burnout/batch/incoming/AAAA-MM-DD.csv`. Si no hay archivo para
    esa fecha, el DAG simula el lote con una muestra del dataset y una semilla que depende de la fecha.
    Las predicciones quedan en `batch/AAAA-MM-DD/predictions.csv` y una copia en `batch/latest/`.
+   Después, `monitor` compara las 12 features del lote con `X_train` y registra el resultado en MLflow.
 5. **Inferencia en línea** (FastAPI). `POST /predict` valida las 12 features y responde con la clase
    y las probabilidades del champion. Si `train_burnout` promueve un modelo nuevo, la API lo carga
    sola en menos de un minuto, sin reiniciarse.
+
+## Monitoreo
+
+Después de cada predicción por lotes, `batch_predict_burnout` calcula el Population Stability Index
+(PSI) de cada feature comparando el lote del día con `X_train`, la muestra usada para entrenar.
+Para las variables numéricas usa 10 tramos definidos por cuantiles de `X_train`; las categorías y
+la variable booleana se comparan por proporción de cada valor.
+
+| PSI | Interpretación |
+|---|---|
+| `< 0,1` | Distribución estable |
+| `0,1` a `0,25` | Cambio moderado |
+| `> 0,25` | Drift |
+
+El resultado queda en el experimento **Burnout Monitoring** de MLflow, con un run llamado
+`batch_AAAA-MM-DD`, las métricas `psi_<feature>`, `psi_max`, `share_low`, `share_medium`,
+`share_high` y el tag `drift=true/false`. El tag es `true` si alguna feature supera 0,25.
 
 ## Estructura
 
@@ -109,6 +127,7 @@ flowchart LR
 │   ├── train.py             #   entrenamiento, registro y promoción champion/challenger
 │   ├── etl.py               #   pasos del DAG de ETL
 │   ├── batch.py             #   lote diario y predicción por lotes
+│   ├── monitoring.py        #   PSI, reporte de drift y proporción de clases
 │   ├── api.py               #   API REST con FastAPI
 │   └── storage.py           #   lectura y escritura en MinIO/S3 con boto3
 ├── airflow/
