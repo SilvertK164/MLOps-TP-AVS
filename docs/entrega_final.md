@@ -36,5 +36,8 @@ Nivel: **en contenedores**. Los cambios desde la primera entrega están en el [C
 Local (Windows, Python 3.12): `ruff check .`, `ruff format --check src airflow tests` y `pytest` pasan
 (champion/challenger con MLflow en SQLite, lotes con S3 falso y API con `TestClient`).
 
+Para #9, `ruff check .`, `ruff format --check src airflow tests` y `pytest -q` pasan localmente
+(48 tests). Queda pendiente validar el disparo del Asset en Docker.
+
 ⏳ Pendiente: correr el flujo completo en Docker desde un clon limpio (ítem 7) y anotar acá los
 resultados.
