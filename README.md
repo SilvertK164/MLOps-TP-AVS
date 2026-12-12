@@ -168,9 +168,14 @@ qué modelo sea el champion):
 {"burnout_risk": "High", "probabilities": {"Low": 0.0169, "Medium": 0.2241, "High": 0.7589}, "model_version": "1"}
 ```
 
+La API key es opcional: deja `API_KEY=` vacío en `.env` para mantener la API abierta. Si configuras
+una clave, agrega `-H "X-API-Key: <tu-api-key>"` al `curl`. Protege `POST /predict`,
+`POST /predict/batch` y `POST /model/reload`; `/`, `/health`, `/stats` y `/docs` quedan abiertos.
+
 | Endpoint | Qué hace |
 |---|---|
 | `GET /health` | Si hay un modelo cargado y qué versión es |
+| `GET /stats` | Pedidos totales, predicciones por clase, errores 422 y latencia promedio en ms |
 | `POST /predict` | Riesgo de un estudiante. Responde 422 si falta una feature, sobra un campo, una categoría no existe o un valor está fuera de rango |
 | `POST /predict/batch` | Lo mismo para hasta 1000 estudiantes |
 | `POST /model/reload` | Vuelve a leer el champion de MLflow sin esperar el minuto |
