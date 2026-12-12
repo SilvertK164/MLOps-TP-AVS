@@ -1,5 +1,7 @@
 """Tests de la API con TestClient y modelos falsos (sin MLflow ni Docker)."""
 
+import logging
+
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -46,7 +48,14 @@ def registry():
 @pytest.fixture
 def client(registry):
     service = ModelService(registry.resolve, registry.load, refresh_seconds=0)
-    with TestClient(create_app(service)) as c:
+    with TestClient(create_app(service, api_key="")) as c:
+        yield c
+
+
+@pytest.fixture
+def keyed_client(registry):
+    service = ModelService(registry.resolve, registry.load, refresh_seconds=0)
+    with TestClient(create_app(service, api_key="test-key")) as c:
         yield c
 
 
@@ -100,6 +109,67 @@ def test_predict_batch(client):
     assert response.status_code == 200
     assert [p["burnout_risk"] for p in response.json()["predictions"]] == ["Low"] * 3
     assert client.post("/predict/batch", json={"students": []}).status_code == 422
+
+
+def test_sin_api_key_configurada_se_puede_predecir(registry, monkeypatch):
+    monkeypatch.delenv("API_KEY", raising=False)
+    service = ModelService(registry.resolve, registry.load, refresh_seconds=0)
+    with TestClient(create_app(service)) as c:
+        assert c.post("/predict", json=EXAMPLE).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "path, payload",
+    [
+        ("/predict", EXAMPLE),
+        ("/predict/batch", {"students": [EXAMPLE]}),
+        ("/model/reload", None),
+    ],
+)
+def test_api_key_requerida_en_rutas_protegidas(keyed_client, path, payload):
+    assert keyed_client.post(path, json=payload).status_code == 403
+    assert keyed_client.post(path, json=payload, headers={"X-API-Key": "wrong"}).status_code == 403
+    assert keyed_client.post(path, json=payload, headers={"X-API-Key": "test-key"}).status_code == 200
+
+
+def test_health_root_y_docs_siguen_abiertos_con_api_key(keyed_client):
+    assert keyed_client.get("/").status_code == 200
+    assert keyed_client.get("/health").status_code == 200
+    assert keyed_client.get("/stats").status_code == 200
+    assert keyed_client.get("/docs").status_code == 200
+    schema = keyed_client.get("/openapi.json").json()
+    schemes = schema["components"]["securitySchemes"].values()
+    assert any(scheme["name"] == "X-API-Key" for scheme in schemes)
+    assert schema["paths"]["/predict"]["post"]["security"]
+
+
+def test_stats_acumula_peticiones_predicciones_errores_y_latencia(client, registry):
+    assert client.post("/predict", json=EXAMPLE).status_code == 200
+    registry.champion = "2"
+    assert client.post("/predict", json=EXAMPLE).status_code == 200
+    registry.models["3"] = FixedModel([0.1, 0.8, 0.1])
+    registry.champion = "3"
+    assert client.post("/predict/batch", json={"students": [EXAMPLE]}).status_code == 200
+    assert client.post("/predict", json={**EXAMPLE, "Pre_Semester_GPA": 5}).status_code == 422
+
+    stats = client.get("/stats").json()
+    assert stats["total_requests"] == 4
+    assert stats["predictions_by_class"] == {"Low": 1, "Medium": 1, "High": 1}
+    assert stats["errors_422"] == 1
+    assert stats["average_latency_ms"] >= 0
+
+
+def test_registra_una_linea_por_prediccion_del_lote(client, caplog):
+    with caplog.at_level(logging.INFO, logger="burnout.api"):
+        response = client.post("/predict/batch", json={"students": [EXAMPLE, EXAMPLE]})
+
+    assert response.status_code == 200
+    records = [record.getMessage() for record in caplog.records if record.name == "burnout.api"]
+    assert len(records) == 2
+    assert all(
+        "model_version=1" in record and "class=Low" in record and "latency_ms=" in record
+        for record in records
+    )
 
 
 def test_recarga_cuando_cambia_el_champion(client, registry):
