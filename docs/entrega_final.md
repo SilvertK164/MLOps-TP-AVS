@@ -26,7 +26,7 @@ Nivel: **en contenedores**. Los cambios desde la primera entrega están en el [C
 | 4 | README, diagrama, CHANGELOG, limpieza del repo | Silvert | ✅ [#4](https://github.com/SilvertK164/MLOps-TP-AVS/pull/4) | `README.md`, `CHANGELOG.md` |
 | 5 | Predicciones del lote en Valkey y `GET /batch/{student_id}` | Alexis | ✅ [#11](https://github.com/SilvertK164/MLOps-TP-AVS/pull/11) | `src/burnout/cache.py`, `batch_predict_burnout`, `api.py` |
 | 6 | CI: validar `docker compose`, construir las imágenes y cargar los DAGs en Airflow 3.0.2 | Silvert | ✅ [#15](https://github.com/SilvertK164/MLOps-TP-AVS/pull/15) | `.github/workflows/ci.yml` |
-| 7 | Verificación end-to-end en Docker y capturas | Silvert | ⏳ [#8](https://github.com/SilvertK164/MLOps-TP-AVS/issues/8) | `docs/` |
+| 7 | Verificación end-to-end en Docker y capturas | Silvert | ✅ [#16](https://github.com/SilvertK164/MLOps-TP-AVS/pull/16) | `docs/` |
 | 8 | Monitoreo de drift del lote diario en MLflow | Victoria | ✅ [#12](https://github.com/SilvertK164/MLOps-TP-AVS/pull/12) | `src/burnout/monitoring.py`, `batch_predict_burnout` |
 | 9 | Reentrenamiento automático cuando hay drift (Asset) | Victoria | ✅ [#13](https://github.com/SilvertK164/MLOps-TP-AVS/pull/13) | `monitoring.py`, `train_burnout` |
 | 10 | API key opcional y métricas de uso (`GET /stats`) | Victoria | ✅ [#14](https://github.com/SilvertK164/MLOps-TP-AVS/pull/14) | `src/burnout/api.py` |
@@ -63,8 +63,9 @@ Windows 11, Docker Desktop 4.102 (motor 29.10.1, Compose 5.8.1). Desde volúmene
 
 ### Capturas
 
+![Airflow: 6 corridas sin fallas y los dos eventos de Asset que dispararon train_burnout (ETL y drift)](img/airflow_home.png)
 ![Airflow: los tres DAGs](img/airflow_dags.png)
-![MLflow: versiones de burnout_model_prod con alias y tags de decisión](img/mlflow_modelo.png)
-![MLflow: monitoreo de drift](img/mlflow_monitoreo.png)
-![MinIO: lotes particionados por fecha](img/minio_batch.png)
+![MLflow: v1 es champion (decision = promoted); v2 y v3 no lo superaron (decision = rejected)](img/mlflow_modelo.png)
+![MLflow: PSI de Weekly_GenAI_Hours, 6,81 en el lote con drift (12/12) contra 0,03 en el normal (13/12)](img/mlflow_monitoreo.png)
+![MinIO: lotes por fecha, el origen incoming/ y la copia latest/](img/minio_batch.png)
 ![API: documentación en /docs](img/api_docs.png)
