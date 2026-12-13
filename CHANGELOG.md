@@ -12,6 +12,8 @@ Cambios del TP desde la primera entrega. El formato sigue [Keep a Changelog](htt
   (`burnout.train.promote_if_better`).
 - **API REST con FastAPI** (`src/burnout/api.py`): `POST /predict`, `POST /predict/batch`, `GET /health`
   y `POST /model/reload`. Valida rangos y categorías con pydantic y recarga el champion cuando cambia.
+- **API key y métricas de uso.** `API_KEY` habilita autenticación opcional; `GET /stats` devuelve
+  contadores de uso y latencia promedio.
 - **Lote diario por fecha.** `batch_predict_burnout` predice `batch/incoming/AAAA-MM-DD.csv` del
   sistema de origen o, si no existe, un lote simulado con semilla por fecha. Guarda todo en
   `batch/AAAA-MM-DD/` y una copia en `batch/latest/`.

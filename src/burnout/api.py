@@ -4,11 +4,15 @@ Sirve el modelo ``burnout_model_prod@champion`` de MLflow:
 
 - ``GET /``: información de la API.
 - ``GET /health``: si hay un modelo cargado y qué versión es.
+- ``GET /stats``: métricas de uso del proceso.
 - ``POST /predict``: riesgo de burnout de un estudiante.
 - ``POST /predict/batch``: lo mismo para varios estudiantes (hasta 1000).
 - ``POST /model/reload``: vuelve a leer el champion de MLflow.
 - ``GET /batch/{student_id}``: la predicción que el DAG ``batch_predict_burnout`` ya calculó
   para ese estudiante, leída de Valkey (sin correr el modelo).
+
+Si la variable de entorno ``API_KEY`` no está vacía, los endpoints de predicción y recarga
+requieren el header ``X-API-Key``.
 
 Cada pedido de predicción revisa, como mucho una vez cada ``MODEL_REFRESH_SECONDS`` (60 s por
 defecto), si el alias ``champion`` cambió de versión. Si cambió, por ejemplo porque
@@ -19,15 +23,19 @@ En Docker la levanta el servicio ``fastapi`` (``dockerfiles/fastapi/app.py``). E
     MLFLOW_TRACKING_URI=http://localhost:5001 uvicorn burnout.api:app --port 8800
 """
 
+import hmac
+import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Literal
+from threading import Lock
+from typing import Any, Literal, TypedDict
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field
 from redis.exceptions import ConnectionError as ValkeyConnectionError
 from redis.exceptions import TimeoutError as ValkeyTimeoutError
@@ -35,6 +43,8 @@ from redis.exceptions import TimeoutError as ValkeyTimeoutError
 from burnout import cache
 from burnout.config import CHAMPION_ALIAS, LABELS, NOMINAL, ORDINAL, REGISTERED_MODEL
 from burnout.data import select_features
+
+logger = logging.getLogger(__name__)
 
 # Las categorías válidas salen de config.py, las mismas que valida el ETL.
 YearOfStudy = Literal[tuple(ORDINAL["Year_of_Study"])]
@@ -140,6 +150,22 @@ class Health(BaseModel):
     error: str | None = None
 
 
+class UsageStats(BaseModel):
+    """Métricas de uso acumuladas en memoria desde el inicio del proceso."""
+
+    total_requests: int
+    predictions_by_class: dict[str, int]
+    errors_422: int
+    average_latency_ms: float
+
+
+class _UsageCounters(TypedDict):
+    total_requests: int
+    predictions_by_class: dict[str, int]
+    errors_422: int
+    total_latency_ms: float
+
+
 # --- Carga del modelo --------------------------------------------------------
 
 
@@ -218,17 +244,39 @@ class ModelService:
 # --- Aplicación --------------------------------------------------------------
 
 
-def create_app(service: ModelService | None = None, cache_client=None) -> FastAPI:
+def create_app(
+    service: ModelService | None = None,
+    cache_client=None,
+    api_key: str | None = None,
+) -> FastAPI:
     """Arma la aplicación.
 
     :param service: el modelo a servir. Los tests pasan un ``ModelService`` con un modelo falso.
     :param cache_client: cliente de Valkey con las predicciones del lote. Por defecto
         ``cache.get_client()``; los tests pasan uno falso.
+    :param api_key: API key exigida en los endpoints de predicción y recarga. Por defecto, la
+        variable de entorno ``API_KEY``; vacía, la API queda abierta.
     """
     service = service or ModelService(refresh_seconds=float(os.getenv("MODEL_REFRESH_SECONDS", "60")))
     # No se conecta acá: redis abre la conexión en el primer pedido, así la API arranca aunque
     # Valkey esté caído.
     cache_client = cache_client or cache.get_client()
+    configured_api_key = os.getenv("API_KEY", "") if api_key is None else api_key
+    api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+    counters: _UsageCounters = {
+        "total_requests": 0,
+        "predictions_by_class": {label: 0 for label in LABELS},
+        "errors_422": 0,
+        "total_latency_ms": 0.0,
+    }
+    counters_lock = Lock()
+
+    def require_api_key(key: str | None = Depends(api_key_header)) -> None:
+        if configured_api_key and not hmac.compare_digest(key or "", configured_api_key):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Falta la API key o no es válida",
+            )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -247,14 +295,45 @@ def create_app(service: ModelService | None = None, cache_client=None) -> FastAP
     )
     app.state.service = service
 
+    @app.middleware("http")
+    async def track_requests(
+        request: Request,
+        call_next: Callable[..., Awaitable[Response]],
+    ) -> Response:
+        started = time.perf_counter()
+        response: Response | None = None
+        try:
+            response = await call_next(request)
+            return response
+        finally:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            with counters_lock:
+                counters["total_requests"] += 1
+                counters["total_latency_ms"] += elapsed_ms
+                if response is not None and response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY:
+                    counters["errors_422"] += 1
+
     def _predict(students: list[StudentFeatures]) -> list[Prediction]:
+        started = time.perf_counter()
         service.refresh()
         if service.model is None:
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 f"Todavía no hay un modelo champion para servir ({service.error})",
             )
-        return service.predict(students)
+        predictions = service.predict(students)
+        latency_ms = (time.perf_counter() - started) * 1000
+        with counters_lock:
+            for prediction in predictions:
+                counters["predictions_by_class"][prediction.burnout_risk] += 1
+        for prediction in predictions:
+            logger.info(
+                "prediction model_version=%s class=%s latency_ms=%.2f",
+                prediction.model_version,
+                prediction.burnout_risk,
+                latency_ms,
+            )
+        return predictions
 
     @app.get("/", summary="Información de la API")
     def root() -> dict:
@@ -276,15 +355,41 @@ def create_app(service: ModelService | None = None, cache_client=None) -> FastAP
             error=service.error,
         )
 
-    @app.post("/predict", response_model=Prediction, summary="Riesgo de burnout de un estudiante")
+    @app.get("/stats", response_model=UsageStats, summary="Métricas de uso de la API")
+    def stats() -> UsageStats:
+        with counters_lock:
+            total_requests = counters["total_requests"]
+            return UsageStats(
+                total_requests=total_requests,
+                predictions_by_class=counters["predictions_by_class"].copy(),
+                errors_422=counters["errors_422"],
+                average_latency_ms=(counters["total_latency_ms"] / total_requests if total_requests else 0.0),
+            )
+
+    @app.post(
+        "/predict",
+        response_model=Prediction,
+        summary="Riesgo de burnout de un estudiante",
+        dependencies=[Depends(require_api_key)],
+    )
     def predict(student: StudentFeatures) -> Prediction:
         return _predict([student])[0]
 
-    @app.post("/predict/batch", response_model=BatchPrediction, summary="Riesgo de varios estudiantes")
+    @app.post(
+        "/predict/batch",
+        response_model=BatchPrediction,
+        summary="Riesgo de varios estudiantes",
+        dependencies=[Depends(require_api_key)],
+    )
     def predict_batch(request: BatchRequest) -> BatchPrediction:
         return BatchPrediction(predictions=_predict(request.students))
 
-    @app.post("/model/reload", response_model=Health, summary="Volver a leer el champion de MLflow")
+    @app.post(
+        "/model/reload",
+        response_model=Health,
+        summary="Volver a leer el champion de MLflow",
+        dependencies=[Depends(require_api_key)],
+    )
     def reload() -> Health:
         service.refresh(force=True)
         return health()

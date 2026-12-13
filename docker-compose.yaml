@@ -227,6 +227,8 @@ services:
       - MODEL_REFRESH_SECONDS=60
       # Predicciones precalculadas del lote diario (GET /batch/{student_id}): base 1 de Valkey.
       - VALKEY_URL=redis://redis:6379/1
+      # API key opcional (X-API-Key): vacía, la API queda abierta.
+      - API_KEY=${API_KEY:-}
       # La API está en nuestro paquete (src/burnout/api.py).
       - PYTHONPATH=/app/src
     volumes:
