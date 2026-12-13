@@ -100,8 +100,12 @@ def train_burnout():
         )
 
     @task
-    def champion_vs_challenger(challenger_version: str) -> dict:
-        """Compara los dos modelos sobre el mismo test y mueve ``champion`` solo si mejora."""
+    def champion_vs_challenger(challenger_version: str) -> str:
+        """Compara los dos modelos sobre el mismo test y mueve ``champion`` solo si mejora.
+
+        Devuelve el resumen como texto: Airflow 3.0.2 rechaza guardar en XCom un diccionario con
+        valores ``None`` (los hay cuando todavía no existe un champion).
+        """
         import os
 
         from burnout import storage
@@ -111,8 +115,9 @@ def train_burnout():
         X_test = storage.read_csv(S3_KEYS["X_test"])
         y_test = storage.read_csv(S3_KEYS["y_test"]).squeeze("columns")
         result = promote_if_better(X_test, y_test, tracking_uri=os.environ["MLFLOW_TRACKING_URI"])
-        print(describe(result))
-        return result
+        summary = describe(result)
+        print(summary)
+        return summary
 
     champion_vs_challenger(train_challenger(best_params()))
 
