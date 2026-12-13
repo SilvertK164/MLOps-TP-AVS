@@ -2,7 +2,9 @@
 
 from datetime import datetime, timedelta
 
-from airflow.sdk import Variable, dag, get_current_context, task
+from airflow.sdk import Asset, Variable, dag, get_current_context, task
+
+DRIFT_ALERT = Asset("s3://data/burnout/monitoring/drift")
 
 DOC_MD = """
 ### Predicción por lotes diaria del riesgo de burnout
@@ -22,6 +24,10 @@ reproduce el mismo lote.
    `batch/AAAA-MM-DD/predictions.csv` (y una copia en `batch/latest/predictions.csv`).
 3. `cache_predictions`: copia esas predicciones a Valkey (una clave por estudiante, vencen a
    los 7 días) para que la API las devuelva en `GET /batch/{student_id}` sin leer MinIO.
+4. `monitor`: compara las features del lote con `X_train`, registra los PSI y las proporciones
+   de las clases predichas en el experimento `Burnout Monitoring` de MLflow.
+5. Si alguna feature supera PSI 0,25, `alert_drift` publica el Asset
+   `s3://data/burnout/monitoring/drift`, que también dispara `train_burnout`.
 
 Requiere haber corrido antes `etl_burnout` y `train_burnout`.
 """
@@ -89,9 +95,69 @@ def batch_predict_burnout():
         print(f"{saved} predicciones guardadas en Valkey")
         return saved
 
+    @task
+    def monitor(info: dict) -> dict:
+        """Compara el lote con el entrenamiento y registra el drift en MLflow."""
+        import mlflow
+
+        from burnout import storage
+        from burnout.config import MONITORING_EXPERIMENT_NAME, PSI_DRIFT, S3_KEYS, batch_keys, monitoring_key
+        from burnout.monitoring import class_shares, drift_report, should_retrain
+
+        ds = info["ds"]
+        reference = storage.read_csv(S3_KEYS["X_train"])
+        batch = storage.read_csv(batch_keys(ds)["input"])
+        predictions = storage.read_csv(batch_keys(ds)["predictions"])
+
+        report = drift_report(reference, batch)
+        shares = class_shares(predictions)
+        drift = should_retrain(report)
+        drift_features = [feature for feature, value in report.items() if value > PSI_DRIFT]
+
+        mlflow.set_experiment(MONITORING_EXPERIMENT_NAME)
+        with mlflow.start_run(run_name=f"batch_{ds}") as run:
+            metrics = {f"psi_{feature}": value for feature, value in report.items()}
+            metrics["psi_max"] = max(report.values(), default=0.0)
+            metrics.update(
+                {
+                    "share_low": shares["Low"],
+                    "share_medium": shares["Medium"],
+                    "share_high": shares["High"],
+                }
+            )
+            mlflow.log_metrics(metrics)
+            mlflow.set_tag("drift", "true" if drift else "false")
+            run_id = run.info.run_id
+
+        storage.write_json(
+            {"ds": ds, "psi": report, "class_shares": shares, "drift": drift},
+            monitoring_key(ds),
+        )
+        if drift_features:
+            print(f"Drift detectado en {ds}: {', '.join(drift_features)}")
+        else:
+            print(f"Sin drift por encima de PSI > {PSI_DRIFT} en {ds}")
+        return {"ds": ds, "drift": drift, "run_id": run_id, "report": report}
+
+    @task.short_circuit
+    def drift_detected(result: dict) -> bool:
+        """Continúa el DAG solo si alguna feature supera el umbral de PSI."""
+        from burnout.monitoring import should_retrain
+
+        return should_retrain(result["report"])
+
+    @task(outlets=[DRIFT_ALERT])
+    def alert_drift() -> None:
+        """Publica el Asset de alerta para disparar el DAG de entrenamiento."""
+        print("Asset de drift publicado: s3://data/burnout/monitoring/drift")
+
     info = build_batch()
-    # Se guardan en Valkey recién cuando las predicciones ya están en MinIO.
-    predict(info) >> cache_predictions(info)
+    predictions_ready = predict(info)
+    # Valkey y el monitoreo leen las predicciones del día: corren cuando ya están en MinIO.
+    predictions_ready >> cache_predictions(info)
+    monitoring_result = monitor(info)
+    predictions_ready >> monitoring_result
+    drift_detected(monitoring_result) >> alert_drift()
 
 
 batch_predict_burnout()

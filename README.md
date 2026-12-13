@@ -31,6 +31,8 @@ flowchart LR
         etl["DAG etl_burnout<br/>validación y split"]
         train["DAG train_burnout<br/>champion / challenger"]
         batch["DAG batch_predict_burnout<br/>@daily"]
+        monitor["monitor<br/>PSI del lote"]
+        drift["Asset de drift<br/>monitoring/drift"]
     end
 
     subgraph minio["MinIO: Data Lake s3://data/burnout"]
@@ -59,6 +61,9 @@ flowchart LR
     batch --> lote
     batch -- "predicciones del día" --> valkey
     valkey --> api
+    batch --> monitor
+    monitor -- "PSI > 0,25" --> drift
+    drift -- "dispara reentrenamiento" --> train
     reg --> api
     user <--> api
 ```
@@ -90,19 +95,42 @@ flowchart LR
    corre 40 pruebas de Optuna y las registra en MLflow como runs anidados. **No la hace ningún DAG**:
    hay que correrla a mano cuando se quiera buscar de nuevo. Si nunca se corrió, el entrenamiento usa
    los hiperparámetros que encontramos en AMq1.
-3. **Reentrenamiento champion/challenger** (`train_burnout`, lo dispara el Asset). Entrena con los
-   mejores hiperparámetros de MLflow y registra la nueva versión como `challenger`. Después evalúa
+3. **Reentrenamiento champion/challenger** (`train_burnout`, lo dispara el Asset de datos o el Asset
+   de drift). Entrena con los mejores hiperparámetros de MLflow y registra la nueva versión como
+   `challenger`. Después evalúa
    champion y challenger sobre el mismo test y mueve el alias `champion` **solo si el challenger
-   tiene mejor F1 macro**. La notebook usa la misma regla.
+   tiene mejor F1 macro**. La notebook usa la misma regla. Si el drift supera PSI 0,25, el lote
+   publica un Asset que inicia el DAG. El entrenamiento sigue usando el split ya existente en
+   `final/`, no el lote sin etiquetas; en un sistema real se incorporarían datos nuevos ya etiquetados.
 4. **Predicción por lotes diaria** (`batch_predict_burnout`, `@daily`). El sistema de origen deja los
    estudiantes del día en `s3://data/burnout/batch/incoming/AAAA-MM-DD.csv`. Si no hay archivo para
    esa fecha, el DAG simula el lote con una muestra del dataset y una semilla que depende de la fecha.
    Las predicciones quedan en `batch/AAAA-MM-DD/predictions.csv` y una copia en `batch/latest/`.
    Además se copian a Valkey (una clave por estudiante, vencen a los 7 días) para que la API las
    devuelva en `GET /batch/{student_id}` sin correr el modelo.
+   Después, `monitor` compara las 12 features del lote con `X_train` y registra el resultado en MLflow.
 5. **Inferencia en línea** (FastAPI). `POST /predict` valida las 12 features y responde con la clase
    y las probabilidades del champion. Si `train_burnout` promueve un modelo nuevo, la API lo carga
    sola en menos de un minuto, sin reiniciarse.
+
+## Monitoreo
+
+Después de cada predicción por lotes, `batch_predict_burnout` calcula el Population Stability Index
+(PSI) de cada feature comparando el lote del día con `X_train`, la muestra usada para entrenar.
+Para las variables numéricas usa 10 tramos definidos por cuantiles de `X_train`; las categorías y
+la variable booleana se comparan por proporción de cada valor.
+
+| PSI | Interpretación |
+|---|---|
+| `< 0,1` | Distribución estable |
+| `0,1` a `0,25` | Cambio moderado |
+| `> 0,25` | Drift |
+
+El resultado queda en el experimento **Burnout Monitoring** de MLflow, con un run llamado
+`batch_AAAA-MM-DD`, las métricas `psi_<feature>`, `psi_max`, `share_low`, `share_medium`,
+`share_high` y el tag `drift=true/false`. También se guarda en
+`s3://data/burnout/monitoring/AAAA-MM-DD.json`. Si alguna feature supera 0,25, el DAG publica un
+Asset que dispara `train_burnout`; si no, Airflow omite la tarea que publica ese Asset.
 
 ## Estructura
 
@@ -114,6 +142,7 @@ flowchart LR
 │   ├── train.py             #   entrenamiento, registro y promoción champion/challenger
 │   ├── etl.py               #   pasos del DAG de ETL
 │   ├── batch.py             #   lote diario y predicción por lotes
+│   ├── monitoring.py        #   PSI, reporte de drift y proporción de clases
 │   ├── api.py               #   API REST con FastAPI
 │   └── storage.py           #   lectura y escritura en MinIO/S3 con boto3
 ├── airflow/

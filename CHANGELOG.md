@@ -19,6 +19,11 @@ Cambios del TP desde la primera entrega. El formato sigue [Keep a Changelog](htt
   tarea más (`cache_predictions`) que guarda la predicción de cada estudiante en Valkey (base 1,
   vence a los 7 días). La API la devuelve en `GET /batch/{student_id}`: 404 si no está y 503 si
   Valkey no responde.
+- **Monitoreo de drift.** `batch_predict_burnout` calcula el PSI de cada feature contra `X_train`
+  y registra las métricas y proporciones de clases predichas en el experimento MLflow
+  `Burnout Monitoring`.
+- **Reentrenamiento por drift.** Guarda el reporte diario en MinIO y publica un Asset que dispara
+  `train_burnout` cuando alguna feature supera PSI 0,25.
 - Diagrama de arquitectura en el README.
 - Tests: champion/challenger con MLflow en SQLite, lote diario con S3 falso, API con `TestClient` y
   predicciones del lote con un Valkey falso en memoria.
