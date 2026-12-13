@@ -297,3 +297,15 @@ def test_integracion_con_mlflow_real(tmp_path, monkeypatch):
             assert sum(body["probabilities"].values()) == pytest.approx(1, abs=1e-3)
     finally:
         mlflow.set_tracking_uri(None)
+
+
+def test_health_detecta_un_champion_nuevo_sin_pedir_predicciones(registry):
+    """Si la API arrancó sin champion, /health lo ve aparecer sin esperar a un /predict."""
+    registry.down = True
+    service = ModelService(registry.resolve, registry.load, refresh_seconds=0)
+    with TestClient(create_app(service, cache_client=object(), api_key="")) as c:
+        assert c.get("/health").json()["status"] == "sin_modelo"
+        registry.down = False  # train_burnout dejó el primer champion
+        body = c.get("/health").json()
+        assert body["status"] == "ok"
+        assert body["model_version"] == "1"

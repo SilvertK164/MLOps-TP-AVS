@@ -346,6 +346,9 @@ def create_app(
 
     @app.get("/health", response_model=Health, summary="Estado del modelo cargado")
     def health() -> Health:
+        # Refresca como /predict (como mucho una vez cada refresh_seconds): si la API arrancó antes
+        # de que hubiera un champion, /health lo informa sin esperar a un pedido de predicción.
+        service.refresh()
         return Health(
             status="ok" if service.model is not None else "sin_modelo",
             model_name=REGISTERED_MODEL,
