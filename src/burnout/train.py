@@ -11,6 +11,12 @@ Uso desde la terminal (en la raíz del repo, con el entorno activado)::
 
     python -m burnout.train                                   # solo entrena y evalúa
     python -m burnout.train --mlflow-uri http://localhost:5001  # además registra y compara
+    python -m burnout.train --mlflow-uri http://mlflow:5000 --promote-only  # solo el duelo
+
+``--promote-only`` compara el challenger ya registrado (por ejemplo, el de la notebook) con el
+champion. La notebook en modo Docker lo corre dentro del contenedor de Airflow: XGBoost guarda en
+el modelo el estado de su generador aleatorio con el formato de la librería de C++ del sistema, y
+un modelo entrenado en Linux no se puede cargar en Windows.
 """
 
 import argparse
@@ -160,9 +166,20 @@ def describe(result: dict) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mlflow-uri", help="URI del servidor de MLflow (opcional)")
+    parser.add_argument(
+        "--promote-only",
+        action="store_true",
+        help="no entrena: solo compara el challenger registrado con el champion",
+    )
     args = parser.parse_args()
 
     X_train, X_test, y_train, y_test = make_split(load_raw())
+    if args.promote_only:
+        if not args.mlflow_uri:
+            parser.error("--promote-only necesita --mlflow-uri")
+        print(describe(promote_if_better(X_test, y_test, args.mlflow_uri)))
+        return
+
     pipeline, metrics = train_and_evaluate(X_train, y_train, X_test, y_test)
     for name, value in metrics.items():
         print(f"{name:>18}: {value:.4f}")
