@@ -85,7 +85,7 @@ flowchart LR
 | Objetivo | `Burnout_Risk_Level`: clasificación en 3 clases |
 | Features | 12: hábitos de uso de IA y contexto. Excluimos `Post_Semester_GPA` y `Skill_Retention_Score` por fuga de información |
 | Modelo | Preprocesador (ordinal + one-hot) + XGBoost |
-| Métrica | F1 macro en test: **0,538** en el contenedor de Airflow (AMq1 informó 0,5405, IC 95 % de 0,531 a 0,550) |
+| Métrica | F1 macro en test: **0,540** con el champion actual (v1, hiperparámetros de AMq1), en el contenedor de Airflow. Con los de Optuna da 0,538 y no lo supera. AMq1 informó 0,5405 (IC 95 % de 0,531 a 0,550) |
 
 ## Flujo
 
