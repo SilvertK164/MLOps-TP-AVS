@@ -26,6 +26,8 @@ Cambios del TP desde la primera entrega. El formato sigue [Keep a Changelog](htt
   `Burnout Monitoring`.
 - **Reentrenamiento por drift.** Guarda el reporte diario en MinIO y publica un Asset que dispara
   `train_burnout` cuando alguna feature supera PSI 0,25.
+- **CI con Docker.** Un job nuevo valida el compose, construye las imágenes de la API y de Airflow
+  y carga los tres DAGs en Airflow 3.0.2.
 - Diagrama de arquitectura en el README.
 - Tests: champion/challenger con MLflow en SQLite, lote diario con S3 falso, API con `TestClient` y
   predicciones del lote con un Valkey falso en memoria.
