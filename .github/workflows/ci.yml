@@ -1,4 +1,5 @@
-# Integración continua: en cada push y pull request corre el linter y los tests.
+# Integración continua: en cada push y pull request corre el linter, los tests y las
+# validaciones de Docker (compose, imágenes y carga de los DAGs en Airflow).
 # Es la misma verificación que hacemos a mano antes de commitear (ver README).
 name: CI
 
@@ -31,3 +32,42 @@ jobs:
 
       - name: Tests (pytest)
         run: pytest -q
+
+  # Lo que ruff y pytest no detectan: un docker-compose.yaml roto, una imagen que no construye
+  # (por ejemplo, si falta libgomp1 para XGBoost) o un DAG que no carga en Airflow 3.0.2.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 1. El compose es válido con todos los servicios (perfil all) y lee bien el .env.
+      - name: Validar docker-compose.yaml
+        run: docker compose --profile all config --quiet
+
+      # 2. Imagen de la API, igual que la construye el compose.
+      - name: Construir la imagen de FastAPI
+        run: docker build -t backend_fastapi dockerfiles/fastapi
+
+      # 3. Prueba de humo: con src/ montado como en el compose, la API importa sus dependencias
+      #    (mlflow, xgboost, redis) y arma la aplicación. No necesita MLflow ni Valkey levantados.
+      - name: Probar que la API arranca
+        run: >
+          docker run --rm -v "$PWD/src:/app/src:ro" -e PYTHONPATH=/app/src backend_fastapi
+          python -c "import app; print(app.app.title, [r.path for r in app.app.routes])"
+
+      # 4. Imagen de Airflow con nuestras dependencias (mlflow, scikit-learn, xgboost).
+      - name: Construir la imagen de Airflow
+        run: docker build -t extending_airflow dockerfiles/airflow
+
+      # 5. Los tres DAGs cargan sin errores en el Airflow real (Assets, short_circuit, schedule
+      #    con dos Assets) y el paquete se importa igual que dentro del compose.
+      - name: Validar que los DAGs cargan en Airflow 3.0.2
+        run: >
+          docker run --rm --entrypoint python
+          -v "$PWD/airflow/dags:/opt/airflow/dags:ro" -v "$PWD/src:/opt/airflow/src:ro"
+          -e PYTHONPATH=/opt/airflow/src extending_airflow
+          -c "from airflow.models.dagbag import DagBag;
+          bag = DagBag('/opt/airflow/dags', include_examples=False);
+          print('DAGs:', sorted(bag.dag_ids));
+          assert not bag.import_errors, bag.import_errors;
+          assert set(bag.dag_ids) == {'etl_burnout', 'train_burnout', 'batch_predict_burnout'}"

@@ -93,44 +93,23 @@ flowchart LR
    `s3://data/burnout/final/`. Al terminar publica el *Asset* `s3://data/burnout/final`.
 2. **Búsqueda de hiperparámetros** (notebook, manual). `notebooks/experimento_mlflow_optuna.ipynb`
    corre 40 pruebas de Optuna y las registra en MLflow como runs anidados. **No la hace ningún DAG**:
-   hay que correrla a mano cuando se quiera buscar de nuevo. Si nunca se corrió, el entrenamiento usa
-   los hiperparámetros que encontramos en AMq1.
-3. **Reentrenamiento champion/challenger** (`train_burnout`, lo dispara el Asset de datos o el Asset
-   de drift). Entrena con los mejores hiperparámetros de MLflow y registra la nueva versión como
-   `challenger`. Después evalúa
-   champion y challenger sobre el mismo test y mueve el alias `champion` **solo si el challenger
-   tiene mejor F1 macro**. La notebook usa la misma regla. Si el drift supera PSI 0,25, el lote
-   publica un Asset que inicia el DAG. El entrenamiento sigue usando el split ya existente en
-   `final/`, no el lote sin etiquetas; en un sistema real se incorporarían datos nuevos ya etiquetados.
+   se corre a mano. Si nunca se corrió, el entrenamiento usa los hiperparámetros de AMq1.
+3. **Reentrenamiento champion/challenger** (`train_burnout`). Lo dispara el Asset de datos o el de
+   drift. Entrena con los mejores hiperparámetros de MLflow y registra la versión nueva como
+   `challenger`. Evalúa champion y challenger sobre el mismo test y mueve `champion` **solo si el
+   challenger tiene mejor F1 macro**. La notebook usa la misma regla.
 4. **Predicción por lotes diaria** (`batch_predict_burnout`, `@daily`). El sistema de origen deja los
-   estudiantes del día en `s3://data/burnout/batch/incoming/AAAA-MM-DD.csv`. Si no hay archivo para
-   esa fecha, el DAG simula el lote con una muestra del dataset y una semilla que depende de la fecha.
-   Las predicciones quedan en `batch/AAAA-MM-DD/predictions.csv` y una copia en `batch/latest/`.
-   Además se copian a Valkey (una clave por estudiante, vencen a los 7 días) para que la API las
-   devuelva en `GET /batch/{student_id}` sin correr el modelo.
-   Después, `monitor` compara las 12 features del lote con `X_train` y registra el resultado en MLflow.
-5. **Inferencia en línea** (FastAPI). `POST /predict` valida las 12 features y responde con la clase
+   estudiantes del día en `batch/incoming/AAAA-MM-DD.csv`. Si no llega, el DAG simula el lote con una
+   semilla que depende de la fecha. Las predicciones quedan en `batch/AAAA-MM-DD/` y en Valkey (una
+   clave por estudiante, 7 días) para servirlas en `GET /batch/{student_id}`.
+5. **Monitoreo y drift.** Después de predecir, `monitor` calcula el PSI de cada feature del lote contra
+   `X_train` (estable < 0,1, moderado hasta 0,25, drift > 0,25) y lo registra en el experimento
+   **Burnout Monitoring** de MLflow y en `monitoring/AAAA-MM-DD.json`. Con drift, publica un Asset que
+   dispara `train_burnout`. Limitación: reentrena con el split de `final/`, porque el lote no tiene
+   etiquetas. En un sistema real se sumarían datos nuevos ya etiquetados.
+6. **Inferencia en línea** (FastAPI). `POST /predict` valida las 12 features y responde con la clase
    y las probabilidades del champion. Si `train_burnout` promueve un modelo nuevo, la API lo carga
    sola en menos de un minuto, sin reiniciarse.
-
-## Monitoreo
-
-Después de cada predicción por lotes, `batch_predict_burnout` calcula el Population Stability Index
-(PSI) de cada feature comparando el lote del día con `X_train`, la muestra usada para entrenar.
-Para las variables numéricas usa 10 tramos definidos por cuantiles de `X_train`; las categorías y
-la variable booleana se comparan por proporción de cada valor.
-
-| PSI | Interpretación |
-|---|---|
-| `< 0,1` | Distribución estable |
-| `0,1` a `0,25` | Cambio moderado |
-| `> 0,25` | Drift |
-
-El resultado queda en el experimento **Burnout Monitoring** de MLflow, con un run llamado
-`batch_AAAA-MM-DD`, las métricas `psi_<feature>`, `psi_max`, `share_low`, `share_medium`,
-`share_high` y el tag `drift=true/false`. También se guarda en
-`s3://data/burnout/monitoring/AAAA-MM-DD.json`. Si alguna feature supera 0,25, el DAG publica un
-Asset que dispara `train_burnout`; si no, Airflow omite la tarea que publica ese Asset.
 
 ## Estructura
 
@@ -143,6 +122,7 @@ Asset que dispara `train_burnout`; si no, Airflow omite la tarea que publica ese
 │   ├── etl.py               #   pasos del DAG de ETL
 │   ├── batch.py             #   lote diario y predicción por lotes
 │   ├── monitoring.py        #   PSI, reporte de drift y proporción de clases
+│   ├── cache.py             #   predicciones del lote en Valkey
 │   ├── api.py               #   API REST con FastAPI
 │   └── storage.py           #   lectura y escritura en MinIO/S3 con boto3
 ├── airflow/
@@ -150,8 +130,8 @@ Asset que dispara `train_burnout`; si no, Airflow omite la tarea que publica ese
 │   └── secrets/             # variables y conexiones de Airflow
 ├── notebooks/
 │   └── experimento_mlflow_optuna.ipynb   # búsqueda de hiperparámetros registrada en MLflow
-├── tests/                   # pytest: datos, ETL, modelo, lotes, champion/challenger y API
-├── .github/workflows/       # CI: linter, formato y tests en cada push y pull request
+├── tests/                   # pytest: datos, ETL, modelo, lotes, champion/challenger, drift, Valkey y API
+├── .github/workflows/       # CI: linter, tests, imágenes de Docker y carga de los DAGs
 ├── dockerfiles/             # imágenes de Airflow, MLflow, PostgreSQL y FastAPI
 ├── docker-compose.yaml      # el ambiente productivo (basado en amq2-service-ml)
 ├── data/raw/                # CSV original (no se edita)
@@ -202,26 +182,17 @@ qué modelo sea el champion):
 {"burnout_risk": "High", "probabilities": {"Low": 0.0169, "Medium": 0.2241, "High": 0.7589}, "model_version": "1"}
 ```
 
-La API key es opcional: deja `API_KEY=` vacío en `.env` para mantener la API abierta. Si configuras
-una clave, agrega `-H "X-API-Key: <tu-api-key>"` al `curl`. Protege `POST /predict`,
-`POST /predict/batch` y `POST /model/reload`; `/`, `/health`, `/stats` y `/docs` quedan abiertos.
-
 | Endpoint | Qué hace |
 |---|---|
 | `GET /health` | Si hay un modelo cargado y qué versión es |
-| `GET /stats` | Pedidos totales, predicciones por clase, errores 422 y latencia promedio en ms |
-| `POST /predict` | Riesgo de un estudiante. Responde 422 si falta una feature, sobra un campo, una categoría no existe o un valor está fuera de rango |
+| `POST /predict` | Riesgo de un estudiante. 422 si falta una feature, sobra un campo, la categoría no existe o el valor está fuera de rango |
 | `POST /predict/batch` | Lo mismo para hasta 1000 estudiantes |
+| `GET /batch/{student_id}` | La predicción del lote diario, leída de Valkey (404 si no está, 503 si Valkey no responde) |
 | `POST /model/reload` | Vuelve a leer el champion de MLflow sin esperar el minuto |
-| `GET /batch/{student_id}` | Predicción que ya calculó el lote diario, leída de Valkey. 404 si el estudiante no está en los lotes de los últimos 7 días, 503 si Valkey no responde |
+| `GET /stats` | Pedidos, predicciones por clase, errores 422 y latencia promedio |
 
-Después de que corrió `batch_predict_burnout`, con un `Student_ID` del lote del día:
-
-```bash
-curl http://localhost:8800/batch/127150
-# {"student_id": 127150, "ds": "2026-12-10", "burnout_risk": "Low",
-#  "probabilities": {"Low": 0.6618, "Medium": 0.3014, "High": 0.0368}}
-```
+**API key opcional.** Con `API_KEY` vacía en `.env`, la API queda abierta. Si se define una, los `POST`
+exigen el header `X-API-Key`. `/`, `/health`, `/stats`, `/batch/{id}` y `/docs` quedan abiertos.
 
 Los mismos pasos desde la terminal:
 
@@ -250,7 +221,8 @@ ruff check .                 # linter
 python -m burnout.train      # entrena y evalúa el modelo final
 ```
 
-En cada push y pull request, GitHub Actions corre `ruff check`, `ruff format --check` y `pytest`
+En cada push y pull request, GitHub Actions corre `ruff check`, `ruff format --check` y `pytest`, y
+además valida el compose, construye las imágenes y carga los DAGs en Airflow 3.0.2
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 Sin Docker, el notebook de Optuna usa un MLflow local con SQLite
@@ -261,15 +233,13 @@ Sin Docker, el notebook de Optuna usa un MLflow local con SQLite
 Partimos de [amq2-service-ml](https://github.com/facundolucianna/amq2-service-ml) (licencia Apache 2.0,
 copia en [LICENSE.amq2-service-ml](LICENSE.amq2-service-ml)). Lo que cambiamos:
 
-- `docker-compose.yaml`: monta `src/` y `data/` en Airflow y `src/` en FastAPI, define `PYTHONPATH` y
-  `MLFLOW_TRACKING_URI` y desactiva los DAGs de ejemplo.
+- `docker-compose.yaml`: monta `src/` y `data/` en Airflow y `src/` en FastAPI, define `PYTHONPATH`,
+  `MLFLOW_TRACKING_URI`, `VALKEY_URL` y `API_KEY`, y desactiva los DAGs de ejemplo.
 - `dockerfiles/airflow/requirements.txt` y `dockerfiles/fastapi/requirements.txt`: scikit-learn,
   xgboost y mlflow con **las mismas versiones** que el entorno local, para que un modelo registrado
   en un lado cargue en el otro.
 - `dockerfiles/fastapi/`: la API de `src/burnout/api.py`, con `libgomp1` para XGBoost.
 - `dockerfiles/mlflow/Dockerfile`: MLflow 3.18.0, la misma versión que usan los clientes.
 
-> **Nota sobre reproducibilidad.** XGBoost (`hist`) da resultados levemente distintos según la
-> cantidad de hilos y el sistema operativo, por eso fijamos `XGB_N_JOBS = 4` en `config.py`. Entre
-> Windows y Linux queda una diferencia de hasta 0,002 en F1, muy por debajo del IC 95 %. La métrica
-> oficial es la que registra el DAG en el contenedor.
+> **Reproducibilidad.** XGBoost (`hist`) varía levemente con la cantidad de hilos y el sistema
+> operativo, por eso fijamos `XGB_N_JOBS = 4`. La métrica oficial es la del DAG en el contenedor.
