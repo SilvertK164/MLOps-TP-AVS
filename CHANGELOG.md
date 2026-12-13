@@ -44,6 +44,11 @@ Cambios del TP desde la primera entrega. El formato sigue [Keep a Changelog](htt
 
 ### Corregido
 
+- El primer `train_burnout` (sin champion previo) fallaba al guardar el resultado en XCom: Airflow
+  3.0.2 rechaza diccionarios con `None`. Ahora devuelve el resumen como texto.
+- La notebook no podía cargar en Windows un champion entrenado en Linux (estado del generador
+  aleatorio de XGBoost). En modo Docker, el duelo lo hace el contenedor (`--promote-only`).
+- `/health` refresca el champion igual que `/predict`.
 - `batch_predict_burnout` reutilizaba `batch/input.csv` y predecía todos los días el mismo lote.
 - Ningún entrenamiento (DAG o notebook) reemplaza al champion sin compararlo.
 

@@ -33,11 +33,38 @@ Nivel: **en contenedores**. Los cambios desde la primera entrega están en el [C
 
 ## Verificación
 
-Local (Windows, Python 3.12): `ruff check .`, `ruff format --check src airflow tests` y `pytest` pasan
-(champion/challenger con MLflow en SQLite, lotes con S3 falso, API con `TestClient` y Valkey falso).
+**Tests y CI.** `ruff check .`, `ruff format --check src airflow tests` y `pytest` (67 tests) pasan
+en Windows y en GitHub Actions. Lo que cubren: champion/challenger con MLflow en SQLite, lotes con un
+S3 falso, drift, Valkey falso y API con `TestClient`. La CI además construye las imágenes y carga los
+tres DAGs en Airflow 3.0.2.
 
-Para #9, `ruff check .`, `ruff format --check src airflow tests` y `pytest -q` pasan localmente
-(48 tests). Queda pendiente validar el disparo del Asset en Docker.
+### Qué verificamos en Docker
 
-⏳ Pendiente: correr el flujo completo en Docker desde un clon limpio (ítem 7) y anotar acá los
-resultados.
+Windows 11, Docker Desktop 4.102 (motor 29.10.1, Compose 5.8.1). Desde volúmenes vacíos
+(`docker compose --profile all down -v` y `up -d --build`):
+
+| Paso | Resultado |
+|---|---|
+| Levantar el stack | 12 servicios: 10 *healthy* y los 2 de inicialización terminados bien. Los 3 DAGs cargan sin errores de importación |
+| `etl_burnout` → `train_burnout` (Asset) | El entrenamiento arranca solo. Sin champion previo, *"challenger v1 (F1 0.5401) pasa a champion"* |
+| `train_burnout` otra vez | *"challenger v2 (F1 0.5401) no supera al champion v1 (F1 0.5401): el champion no cambia"*. v2 queda sin alias y con `decision = rejected` |
+| Notebook de Optuna contra el compose (antes del reinicio desde cero) | 40 runs anidados, mejor F1 macro en CV 0,5382 (`trial_36`). Su modelo (v4, F1 0,5362) compite y no reemplaza al champion. El duelo corre en el contenedor |
+| `batch_predict_burnout` (13/12, lote simulado) | `batch/2026-12-13/` y `batch/latest/` en MinIO, 500 claves en Valkey (base 1), run `batch_2026-12-13` en *Burnout Monitoring* con `drift=false` (PSI máx. 0,028). `alert_drift` queda salteada |
+| Lote con drift (12/12, desde `batch/incoming/`) | `Weekly_GenAI_Hours` +15 h: PSI 6,81, `drift=true`. `alert_drift` publica el Asset y **`train_burnout` arranca solo**. Con los hiperparámetros de Optuna, el challenger (F1 0,5380) no supera al champion |
+| API | `/health` informa el champion. `/predict` responde *High* (73 %), un 422 con una categoría inválida, `/predict/batch`, `/batch/{id}` desde Valkey (404 si no está). Con `API_KEY`: 403 sin key o con key errónea, 200 con la correcta. `/stats` y una línea de log por predicción en `docker logs fastapi` |
+
+### Lo que encontramos al verificar en Docker
+
+| Problema | Arreglo |
+|---|---|
+| Airflow 3.0.2 rechaza guardar en XCom un diccionario con `None`: el primer `train_burnout` fallaba después de promover, y el reintento no encontraba el challenger | `champion_vs_challenger` devuelve el resumen como texto. Desde cero, el primer champion se promueve en el primer intento |
+| XGBoost guarda en el modelo el estado de su generador aleatorio con el formato de la librería de C++ del sistema. Un modelo entrenado en Linux no carga en Windows (*input stream corrupted*), aunque el archivo es idéntico | La notebook, en modo Docker, hace el duelo dentro del contenedor (`python -m burnout.train --promote-only`) y prueba el champion a través de la API. Producción (Airflow y API) es todo Linux |
+| `/health` decía `sin_modelo` si la API arrancó antes del primer entrenamiento, hasta que alguien pedía una predicción | `/health` refresca el champion igual que `/predict` |
+
+### Capturas
+
+![Airflow: los tres DAGs](img/airflow_dags.png)
+![MLflow: versiones de burnout_model_prod con alias y tags de decisión](img/mlflow_modelo.png)
+![MLflow: monitoreo de drift](img/mlflow_monitoreo.png)
+![MinIO: lotes particionados por fecha](img/minio_batch.png)
+![API: documentación en /docs](img/api_docs.png)
